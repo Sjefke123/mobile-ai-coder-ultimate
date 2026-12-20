@@ -16,22 +16,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mobileaicoder.providers.Account
 import com.mobileaicoder.providers.ProviderKind
+import com.mobileaicoder.providers.info
 import com.mobileaicoder.providers.RoutingConfig
 import com.mobileaicoder.providers.Tier
 
-@Composable
-fun SettingsScreen(s: AppState) {
-    val names = listOf("Accounts", "Routing", "About")
-    var t by remember { mutableIntStateOf(0) }
-    Column(Modifier.fillMaxSize()) {
-        TabRow(t, containerColor = MaterialTheme.colorScheme.background) { names.forEachIndexed { i, n -> Tab(t == i, { t = i }, text = { Text(n) }) } }
-        Box(Modifier.fillMaxSize()) { when (t) { 0 -> AccountsScreen(s); 1 -> RoutingScreen(s); else -> AboutScreen() } }
-    }
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AccountsScreen(s: AppState) {
+fun AccountsScreen(s: AppState) {
     var kind by remember { mutableStateOf(ProviderKind.ANTHROPIC) }
     var menu by remember { mutableStateOf(false) }
     var label by remember { mutableStateOf("") }
@@ -67,6 +58,7 @@ private fun AccountsScreen(s: AppState) {
                 ExposedDropdownMenu(menu, { menu = false }) { ProviderKind.entries.forEach { k -> DropdownMenuItem(text = { Text(k.label) }, onClick = { kind = k; menu = false }) } }
             }
         }
+        item { Text(kind.info, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         item { OutlinedTextField(label, { label = it }, label = { Text("Name (e.g. Work Claude)") }, singleLine = true, modifier = Modifier.fillMaxWidth()) }
         item { OutlinedTextField(url, { url = it }, label = { Text("Base URL") }, singleLine = true, modifier = Modifier.fillMaxWidth()) }
         item { OutlinedTextField(model, { model = it }, label = { Text("Model") }, singleLine = true, modifier = Modifier.fillMaxWidth()) }
@@ -83,7 +75,7 @@ private fun AccountsScreen(s: AppState) {
 }
 
 @Composable
-private fun RoutingScreen(s: AppState) {
+fun RoutingScreen(s: AppState) {
     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Model routing", style = MaterialTheme.typography.titleMedium)
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -99,7 +91,7 @@ private fun RoutingScreen(s: AppState) {
 }
 
 @Composable
-private fun AboutScreen() {
+fun AboutScreen() {
     Column(Modifier.padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("Mobile AI Coder", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.primary)
         Text("v0.2.0", color = MaterialTheme.colorScheme.onSurfaceVariant)

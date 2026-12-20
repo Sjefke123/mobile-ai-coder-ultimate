@@ -51,6 +51,7 @@ class AppState(app: Application) : AndroidViewModel(app) {
     var approval by mutableStateOf<Approval?>(null)
     var notice by mutableStateOf<String?>(null)
     val terminal = mutableStateListOf<String>()
+    var autoEdit by mutableStateOf(true)
     var gitToken by mutableStateOf("")
     val mcpServers = mutableStateListOf<McpServer>()
     val mcpStatus = mutableStateMapOf<String, String>()
@@ -68,7 +69,11 @@ class AppState(app: Application) : AndroidViewModel(app) {
         gitToken = store.get("gittoken").orEmpty()
         store.get("mcp")?.let { runCatching { mcpServers.addAll(json.decodeFromString<List<McpServer>>(it)) } }
         adbTarget = store.get("adbtarget")
+        autoEdit = store.get("autoedit") != "0"
         refreshProjects()
+        // zero-setup: always have a project open
+        if (projects.isEmpty()) { File(projectsDir, "my-project").mkdirs(); refreshProjects() }
+        openProject(store.get("lastproject")?.takeIf { it in projects } ?: projects.first())
     }
 
     val activeAccount: Account? get() = accounts.firstOrNull { it.id == activeAccountId }
@@ -82,6 +87,21 @@ class AppState(app: Application) : AndroidViewModel(app) {
     fun addAccount(a: Account) { accounts += a.copy(id = UUID.randomUUID().toString()); if (activeAccountId == null) activeAccountId = accounts.last().id; persistAccounts() }
     fun removeAccount(id: String) { accounts.removeAll { it.id == id }; if (activeAccountId == id) activeAccountId = accounts.firstOrNull()?.id; persistAccounts() }
     fun activate(id: String) { activeAccountId = id; persistAccounts() }
+    fun changeAutoEdit(on: Boolean) { autoEdit = on; store.put("autoedit", if (on) "1" else "0") }
+
+    /** One-step setup: validates the key with a tiny request and only then saves the account. */
+    fun quickConnect(kind: ProviderKind, key: String, baseUrl: String = kind.defaultBaseUrl, model: String = kind.defaultModel, onResult: (String, Boolean) -> Unit) {
+        val a = Account("", kind.label, kind, baseUrl.trim(), model.trim(), key.trim(), Tier.STRONG)
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) { a.toProvider().chat("", listOf(Msg.User("Reply with the single word OK.")), emptyList()) }
+                addAccount(a); activate(accounts.last().id); onResult("Connected!", true)
+            } catch (e: ProviderException) {
+                onResult(if (e.httpStatus == 401 || e.httpStatus == 403 || e.httpStatus == 400) "That key was not accepted. Copy it again and paste the whole key." else "Could not connect: ${e.message?.take(120)}", false)
+            } catch (e: Exception) { onResult("Could not connect: ${e.message?.take(120)}", false) }
+        }
+    }
+
     fun updateRouting(r: RoutingConfig) { routing = r; store.put("routing", (if (r.auto) "1" else "0") + "," + (if (r.fallback) "1" else "0")) }
     fun testAccount(a: Account, onResult: (String) -> Unit) {
         viewModelScope.launch {
@@ -103,6 +123,7 @@ class AppState(app: Application) : AndroidViewModel(app) {
         File(projectsDir, clean).mkdirs(); refreshProjects(); openProject(clean); return true
     }
     fun openProject(name: String) {
+        store.put("lastproject", name)
         currentProject = name; chat.clear(); history.clear(); terminal.clear(); fsVersion++
         val (h, lines) = SessionStore.load(File(projectsDir, name))
         history.addAll(h); chat.addAll(lines.map { ChatLine(runCatching { ChatLine.Kind.valueOf(it.kind) }.getOrDefault(ChatLine.Kind.AI), it.text) })
@@ -198,6 +219,8 @@ class AppState(app: Application) : AndroidViewModel(app) {
                 val extras = buildExtras(ws)
                 val sm = skills()
                 AgentEngine(provider, ws, extras, sm.promptIndex()).run(history, text, mode, approve = { desc ->
+                    // file edits are auto-approved when "Auto-edit" is on (still undoable); deletes, commands, git, adb, MCP always ask
+                    if (autoEdit && (desc.startsWith("Create ") || desc.startsWith("Overwrite ") || desc.startsWith("Edit "))) return@run true
                     val a = Approval(desc, CompletableDeferred()); approval = a
                     try { a.result.await() } finally { approval = null }
                 }) { e ->

@@ -29,6 +29,7 @@ enum class ProviderKind(val label: String, val defaultBaseUrl: String, val defau
     GROQ("Groq", "https://api.groq.com/openai/v1", "llama-3.3-70b-versatile"),
     TOGETHER("Together AI", "https://api.together.xyz/v1", "Qwen/Qwen2.5-Coder-32B-Instruct"),
     XAI("xAI", "https://api.x.ai/v1", "grok-code-fast-1"),
+    LOCAL_PHONE("On this phone (local model)", "http://127.0.0.1:8080/v1", "local", needsKey = false),
     OLLAMA("Ollama (server on your network)", "http://192.168.1.10:11434/v1", "qwen2.5-coder", needsKey = false),
     LMSTUDIO("LM Studio (server on your network)", "http://192.168.1.10:1234/v1", "local-model", needsKey = false),
     CUSTOM_OPENAI("Custom OpenAI-compatible", "https://", "model-name"),
@@ -50,3 +51,24 @@ enum class Tier(val label: String) { FAST("Fast / cheap"), STRONG("Strong / reas
 
 fun Account.toProvider(): AiProvider =
     if (kind.anthropicStyle) AnthropicProvider(baseUrl, apiKey, model) else OpenAiCompatProvider(baseUrl, apiKey, model)
+
+/** Plain-language explanation shown under each provider: how to get access and how it works. */
+val ProviderKind.info: String get() = when (this) {
+    ProviderKind.ANTHROPIC -> "Claude, by Anthropic — very good at coding.\nHow: go to console.anthropic.com → Settings → API keys → Create key, then paste it. You pay per use. A Claude Pro/Max chat subscription does not include API access."
+    ProviderKind.OPENAI -> "GPT models by OpenAI.\nHow: go to platform.openai.com/api-keys → Create new secret key, then paste it. You pay per use. A ChatGPT Plus subscription does not include API access."
+    ProviderKind.GEMINI -> "Google Gemini — has a free tier, the easiest start.\nHow: open aistudio.google.com/apikey, sign in with your Google account, tap Create API key, copy it and paste it. The free tier has daily limits."
+    ProviderKind.OPENROUTER -> "One key for many models (Claude, GPT, Llama, free models…).\nHow: sign up at openrouter.ai → Keys → Create key. Pick a model name from their list, for example one ending in :free."
+    ProviderKind.DEEPSEEK -> "DeepSeek — cheap and good at code.\nHow: platform.deepseek.com → API keys → Create. Top up a few dollars of credit."
+    ProviderKind.MISTRAL -> "Mistral — model \"codestral-latest\" is made for code.\nHow: console.mistral.ai → API keys → Create key (free tier available)."
+    ProviderKind.GROQ -> "Groq — extremely fast, has a free tier.\nHow: console.groq.com/keys → Create API key."
+    ProviderKind.TOGETHER -> "Together AI — many open-source models.\nHow: api.together.ai → Settings → API keys."
+    ProviderKind.XAI -> "xAI Grok models.\nHow: console.x.ai → API keys → Create."
+    ProviderKind.LOCAL_PHONE -> "Runs an AI model ON this phone — works offline after the download, free, private. Slower and weaker than cloud models, and needs about 4 GB free RAM for a small model.\n" +
+        "How (about 10 minutes):\n1. Install Termux (from F-Droid).\n2. In Termux run: pkg install llama-cpp  (or: pkg install ollama)\n" +
+        "3. Download a small GGUF model, e.g. Qwen2.5-Coder 1.5B Q4, into Termux (huggingface.co).\n4. Start the server: llama-server -m model.gguf --port 8080   (Ollama: ollama serve, use URL http://127.0.0.1:11434/v1 and your model name)\n" +
+        "5. Keep Termux running, come back here and tap Connect. This app talks to it on 127.0.0.1."
+    ProviderKind.OLLAMA -> "A model running on another computer in your home Wi-Fi.\nHow: install Ollama there, start it with OLLAMA_HOST=0.0.0.0, and put that computer's IP address in the Base URL."
+    ProviderKind.LMSTUDIO -> "A model running in LM Studio on another computer in your Wi-Fi.\nHow: in LM Studio start the Local Server with 'Serve on local network', and put the computer's IP address in the Base URL."
+    ProviderKind.CUSTOM_OPENAI -> "Any server that speaks the OpenAI API (vLLM, LiteLLM, your own).\nHow: enter its base URL (ending in /v1), model name and key."
+    ProviderKind.CUSTOM_ANTHROPIC -> "Any server that speaks the Anthropic API.\nHow: enter its base URL, model name and key."
+}

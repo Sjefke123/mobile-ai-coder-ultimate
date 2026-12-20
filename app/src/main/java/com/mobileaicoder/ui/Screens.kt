@@ -14,6 +14,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -24,12 +25,14 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mobileaicoder.agent.Mode
+import com.mobileaicoder.providers.ProviderKind
+import com.mobileaicoder.providers.info
 
-private enum class Tab(val label: String) { PROJECTS("Projects"), AGENT("Agent"), FILES("Files"), TOOLS("Tools"), SETTINGS("Settings") }
+private enum class Tab(val label: String) { CHAT("Chat"), FILES("Files"), MORE("More") }
 
 @Composable
 fun AppRoot(s: AppState) {
-    var tab by remember { mutableStateOf(Tab.PROJECTS) }
+    var tab by remember { mutableStateOf(Tab.CHAT) }
     val snack = remember { SnackbarHostState() }
     LaunchedEffect(s.notice) { s.notice?.let { snack.showSnackbar(it); s.notice = null } }
 
@@ -41,7 +44,7 @@ fun AppRoot(s: AppState) {
                 Tab.entries.forEach { t ->
                     NavigationBarItem(
                         selected = tab == t, onClick = { tab = t },
-                        icon = { Icon(when (t) { Tab.PROJECTS -> Icons.Default.Folder; Tab.AGENT -> Icons.Default.AutoAwesome; Tab.FILES -> Icons.Default.Code; Tab.TOOLS -> Icons.Default.Build; Tab.SETTINGS -> Icons.Default.Settings }, t.label) },
+                        icon = { Icon(when (t) { Tab.CHAT -> Icons.Default.AutoAwesome; Tab.FILES -> Icons.Default.Code; Tab.MORE -> Icons.Default.MoreHoriz }, t.label) },
                         label = { Text(t.label, fontSize = 11.sp) },
                         colors = NavigationBarItemDefaults.colors(indicatorColor = MaterialTheme.colorScheme.secondaryContainer, selectedIconColor = MaterialTheme.colorScheme.primary, selectedTextColor = MaterialTheme.colorScheme.primary),
                     )
@@ -51,11 +54,9 @@ fun AppRoot(s: AppState) {
     ) { pad ->
         Box(Modifier.padding(pad).fillMaxSize().statusBarsPadding()) {
             when (tab) {
-                Tab.PROJECTS -> ProjectsScreen(s) { tab = Tab.AGENT }
-                Tab.AGENT -> AgentScreen(s)
+                Tab.CHAT -> AgentScreen(s)
                 Tab.FILES -> FilesScreen(s)
-                Tab.TOOLS -> ToolsScreen(s)
-                Tab.SETTINGS -> SettingsScreen(s)
+                Tab.MORE -> MoreScreen(s) { tab = Tab.CHAT }
             }
         }
     }
@@ -72,7 +73,7 @@ fun AppRoot(s: AppState) {
 }
 
 @Composable
-private fun ProjectsScreen(s: AppState, openAgent: () -> Unit) {
+fun ProjectsScreen(s: AppState, openAgent: () -> Unit) {
     var name by remember { mutableStateOf("") }
     var cloneUrl by remember { mutableStateOf("") }
     var exporting by remember { mutableStateOf<String?>(null) }
@@ -119,21 +120,72 @@ private fun ProjectsScreen(s: AppState, openAgent: () -> Unit) {
 }
 
 @Composable
+private fun SetupCard(s: AppState) {
+    val ctx = LocalContext.current
+    var kind by remember { mutableStateOf(ProviderKind.GEMINI) }
+    var key by remember { mutableStateOf("") }
+    var msg by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var localUrl by remember(kind) { mutableStateOf(kind.defaultBaseUrl) }
+    var localModel by remember(kind) { mutableStateOf(kind.defaultModel) }
+    val (label, url) = when (kind) {
+        ProviderKind.ANTHROPIC -> "Claude" to "https://console.anthropic.com/settings/keys"
+        ProviderKind.OPENAI -> "OpenAI" to "https://platform.openai.com/api-keys"
+        else -> "Google Gemini (free)" to "https://aistudio.google.com/apikey"
+    }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Text("Welcome", style = MaterialTheme.typography.headlineSmall)
+        Text("Connect an AI in one minute. Pick one:", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(ProviderKind.GEMINI to "Google", ProviderKind.ANTHROPIC to "Claude", ProviderKind.OPENAI to "OpenAI", ProviderKind.LOCAL_PHONE to "On phone").forEach { (k, n) -> FilterChip(kind == k, { kind = k; msg = "" }, label = { Text(n) }) }
+        }
+        Text(kind.info, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (kind.needsKey) {
+            OutlinedButton(onClick = { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))) }) { Icon(Icons.AutoMirrored.Filled.OpenInNew, null); Spacer(Modifier.width(8.dp)); Text("Get a key — $label") }
+            OutlinedTextField(key, { key = it }, label = { Text("Paste key here") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        } else {
+            OutlinedTextField(localUrl, { localUrl = it }, label = { Text("Server address") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(localModel, { localModel = it }, label = { Text("Model name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        }
+        Button(onClick = { busy = true; msg = "Checking…"; s.quickConnect(kind, key, localUrl, if (kind.needsKey) kind.defaultModel else localModel) { m, _ -> msg = m; busy = false } }, enabled = (!kind.needsKey || key.length > 10) && !busy, modifier = Modifier.fillMaxWidth()) { Text("Connect") }
+        if (msg.isNotBlank()) Text(msg, color = if (msg.startsWith("Connected")) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
+        Text("More providers (OpenRouter, DeepSeek, Mistral, Groq, …): More → Accounts. Keys are stored encrypted on this phone.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
 private fun AgentScreen(s: AppState) {
+    if (s.accounts.isEmpty()) { SetupCard(s); return }
     var input by remember { mutableStateOf("") }
+    var projMenu by remember { mutableStateOf(false) }
     val list = rememberLazyListState()
     LaunchedEffect(s.chat.size) { if (s.chat.isNotEmpty()) list.animateScrollToItem(s.chat.size - 1) }
     Column(Modifier.fillMaxSize().imePadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(s.currentProject ?: "No project open", style = MaterialTheme.typography.titleMedium)
-                Text(s.activeAccount?.let { "${it.label} · ${it.model}" + if (s.routing.auto) " · auto-routing" else "" } ?: "No account", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Box(Modifier.weight(1f)) {
+                TextButton(onClick = { projMenu = true }) { Text(s.currentProject ?: "Project", style = MaterialTheme.typography.titleMedium); Icon(Icons.Default.ArrowDropDown, null) }
+                DropdownMenu(projMenu, { projMenu = false }) {
+                    s.projects.forEach { p -> DropdownMenuItem(text = { Text(p) }, onClick = { s.openProject(p); projMenu = false }) }
+                    DropdownMenuItem(text = { Text("+ New project") }, onClick = { projMenu = false; s.createProject("project-${s.projects.size + 1}") })
+                }
             }
-            FilterChip(selected = s.mode == Mode.PLAN, onClick = { s.mode = if (s.mode == Mode.PLAN) Mode.AGENT else Mode.PLAN }, label = { Text(s.mode.label) })
+            FilterChip(selected = s.mode == Mode.PLAN, onClick = { s.mode = if (s.mode == Mode.PLAN) Mode.AGENT else Mode.PLAN }, label = { Text(if (s.mode == Mode.PLAN) "Plan only" else "Build") })
             IconButton(onClick = { s.undo() }) { Icon(Icons.AutoMirrored.Filled.Undo, "Undo last file change") }
-            IconButton(onClick = { s.newSession() }) { Icon(Icons.Default.AddComment, "New session") }
+            IconButton(onClick = { s.newSession() }) { Icon(Icons.Default.AddComment, "New chat") }
         }
-        LazyColumn(Modifier.weight(1f).padding(horizontal = 12.dp), state = list, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (s.chat.isEmpty()) {
+            Column(Modifier.weight(1f).padding(24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("What do you want to make?", style = MaterialTheme.typography.headlineSmall)
+                listOf("Make me a simple website about my hobby", "Make a to-do list app I can open in the browser", "Explain what is in this project").forEach { sug ->
+                    OutlinedButton(onClick = { s.send(sug) }, modifier = Modifier.fillMaxWidth()) { Text(sug) }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Switch(s.autoEdit, { s.changeAutoEdit(it) }); Spacer(Modifier.width(8.dp))
+                    Text("Let the AI edit files without asking (you can always Undo)", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+        else LazyColumn(Modifier.weight(1f).padding(horizontal = 12.dp), state = list, verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(s.chat) { l ->
                 val cs = MaterialTheme.colorScheme
                 val (bg, fg) = when (l.kind) {

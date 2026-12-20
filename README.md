@@ -5,9 +5,11 @@
 An Android app that runs a tool-using AI coding agent directly on your phone — no computer needed.
 Kotlin + Jetpack Compose, warm Claude-style design (terracotta accent, light and dark).
 
-**Download (Android):** [mobile-ai-coder-v0.2.0.apk](https://github.com/Sjefke123/mobile-ai-coder-ultimate/raw/main/releases/mobile-ai-coder-v0.2.0.apk) — open it on your phone and allow "install unknown apps". (Debug-signed build.)
+**Download (Android):** [mobile-ai-coder-v0.3.0.apk](https://github.com/Sjefke123/mobile-ai-coder-ultimate/raw/main/releases/mobile-ai-coder-v0.3.0.apk) — open it on your phone and allow "install unknown apps". (Debug-signed build.)
 
-> **v0.2.0.** Everything listed under "Works" is implemented and covered by unit tests on the JVM.
+> **v0.3.0 — simplified.** First launch: pick Google / Claude / OpenAI / On-phone, paste one key, start chatting. Three tabs (Chat, Files, More); a project is created automatically; file edits are auto-approved by default (Undo available), while deletes, commands, git, ADB and MCP still ask. Every provider shows plain-language setup help.
+>
+> **v0.2 features below.** Everything listed under "Works" is implemented and covered by unit tests on the JVM.
 > The UI has **not yet been run on a physical device or emulator** — please report crashes.
 
 ## Works
@@ -28,7 +30,8 @@ Kotlin + Jetpack Compose, warm Claude-style design (terracotta accent, light and
 
 ## Limits (not built / not possible without more)
 
-* **On-device models (llama.cpp):** not built — needs a native NDK build and model download management.
+* **On-device models:** the app does not embed llama.cpp itself. Instead choose *On this phone* and run a local server in Termux (`llama-server` or Ollama); the in-app help explains the steps. Built-in model download/management is not built.
+* **"Sign in with Google":** not possible without a Google Cloud OAuth client owned by the app publisher. The simplest real route is a free Gemini key from aistudio.google.com/apikey (sign in with your Google account there).
 * **Google / OpenAI / Claude OAuth logins:** not built — they need client IDs registered to the app owner. Claude/ChatGPT *subscription* logins are intentionally not used; official API keys only.
 * **Linux userland (Python, Node, Gradle, Rust… on the phone):** not built. The terminal only has what Android's own shell offers, so the app cannot build Android projects on the phone itself.
 * **ADB:** plain TCP only (emulators, TV boxes, Raspberry Pi, devices with `adb tcpip 5555`). Android 11+ *Wireless debugging* pairing (TLS), USB, `install`/`push`/`pull` are not supported. The first connection shows an "Allow debugging?" prompt on the target.

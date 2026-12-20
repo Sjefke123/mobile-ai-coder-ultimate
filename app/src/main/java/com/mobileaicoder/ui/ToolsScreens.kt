@@ -19,15 +19,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 @Composable
-fun ToolsScreen(s: AppState) {
-    val names = listOf("Git", "Terminal", "ADB", "Skills", "MCP")
+fun MoreScreen(s: AppState, goChat: () -> Unit) {
+    val names = listOf("Projects", "Accounts", "Git", "Terminal", "ADB", "Skills", "MCP", "Routing", "About")
     var t by remember { mutableIntStateOf(0) }
     Column(Modifier.fillMaxSize()) {
         ScrollableTabRow(t, edgePadding = 8.dp, containerColor = MaterialTheme.colorScheme.background, divider = {}) {
             names.forEachIndexed { i, n -> Tab(t == i, { t = i }, text = { Text(n) }) }
         }
         Box(Modifier.fillMaxSize()) {
-            when (t) { 0 -> GitScreen(s); 1 -> TerminalScreen(s); 2 -> AdbScreen(s); 3 -> SkillsScreen(s); else -> McpScreen(s) }
+            when (t) { 0 -> ProjectsScreen(s, goChat); 1 -> AccountsScreen(s); 2 -> GitScreen(s); 3 -> TerminalScreen(s); 4 -> AdbScreen(s); 5 -> SkillsScreen(s); 6 -> McpScreen(s); 7 -> RoutingScreen(s); else -> AboutScreen() }
         }
     }
 }
