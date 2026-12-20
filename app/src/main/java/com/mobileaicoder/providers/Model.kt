@@ -43,7 +43,10 @@ data class Account(
     val baseUrl: String,
     val model: String,
     val apiKey: String = "",
+    val tier: Tier = Tier.STRONG,
 )
+
+enum class Tier(val label: String) { FAST("Fast / cheap"), STRONG("Strong / reasoning") }
 
 fun Account.toProvider(): AiProvider =
     if (kind.anthropicStyle) AnthropicProvider(baseUrl, apiKey, model) else OpenAiCompatProvider(baseUrl, apiKey, model)

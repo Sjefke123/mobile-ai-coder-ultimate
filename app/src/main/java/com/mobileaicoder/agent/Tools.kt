@@ -9,7 +9,7 @@ enum class Mode(val label: String, val canModify: Boolean) {
     AGENT("Agent", true),
 }
 
-class ToolBox(private val ws: Workspace, private val mode: Mode) {
+class ToolBox(private val ws: Workspace, private val mode: Mode, private val extras: List<ExtraTool> = emptyList()) {
 
     private fun schema(vararg props: Pair<String, String>, required: List<String>) = buildJsonObject {
         put("type", "object")
@@ -29,7 +29,8 @@ class ToolBox(private val ws: Workspace, private val mode: Mode) {
         ToolDef("run_command", "Run a shell command in the project directory (60s timeout). Asks the user for approval.", schema("command" to "Shell command", required = listOf("command"))),
     )
 
-    val definitions: List<ToolDef> = if (mode.canModify) readOnly + modifying else readOnly
+    private val activeExtras = extras.filter { mode.canModify || !it.modifies }
+    val definitions: List<ToolDef> = (if (mode.canModify) readOnly + modifying else readOnly) + activeExtras.map { it.def }
 
     private suspend fun <T> io(block: () -> T): T = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { block() }
 
@@ -40,6 +41,10 @@ class ToolBox(private val ws: Workspace, private val mode: Mode) {
         fun s(k: String) = call.args[k]?.jsonPrimitive?.contentOrNull ?: throw IllegalArgumentException("Missing argument '$k'")
         return try {
             if (definitions.none { it.name == call.name }) return Outcome("Tool '${call.name}' is not available in ${mode.label} mode", true)
+            activeExtras.firstOrNull { it.def.name == call.name }?.let { x ->
+                if (x.modifies && !approve(x.describe(call.args))) return Outcome("User denied this action", true)
+                return Outcome(x.run(call.args), false)
+            }
             when (call.name) {
                 "list_dir" -> Outcome(io { ws.list(s("path")) }, false)
                 "read_file" -> Outcome(io { ws.read(s("path")) }, false)

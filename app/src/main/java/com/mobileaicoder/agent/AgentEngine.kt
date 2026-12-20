@@ -12,7 +12,15 @@ sealed interface AgentEvent {
     data class Failed(val message: String) : AgentEvent
 }
 
-class AgentEngine(private val provider: AiProvider, private val ws: Workspace, private val maxSteps: Int = 30) {
+class AgentEngine(
+    private val provider: AiProvider,
+    private val ws: Workspace,
+    private val extras: List<ExtraTool> = emptyList(),
+    private val skillsIndex: String = "",
+    private val rolePrompt: String? = null,
+    private val maxSteps: Int = 30,
+    private val allowDelegate: Boolean = true,
+) {
 
     private fun systemPrompt(mode: Mode): String = buildString {
         appendLine("You are Mobile AI Coder, an autonomous coding agent running on an Android phone, working inside one project directory.")
@@ -20,12 +28,15 @@ class AgentEngine(private val provider: AiProvider, private val ws: Workspace, p
         appendLine("Paths are relative to the project root. Explore before editing, make focused changes, and verify with run_command when possible.")
         if (!mode.canModify) appendLine("You are in PLAN mode: you can only read. Produce a concrete step-by-step plan and do not attempt to modify files.")
         appendLine("The device is Android (toolbox shell only); a command may be unavailable — adapt and report it honestly.")
+        rolePrompt?.let { appendLine(); appendLine(it); appendLine("Finish with a concise written report; do not ask questions.") }
+        if (skillsIndex.isNotBlank()) { appendLine(); appendLine("Available skills (call load_skill with the name when one is relevant):"); appendLine(skillsIndex) }
         val extra = ws.instructions()
         if (extra.isNotBlank()) { appendLine(); append(extra) }
     }
 
     suspend fun run(history: MutableList<Msg>, userText: String, mode: Mode, approve: suspend (String) -> Boolean, onEvent: (AgentEvent) -> Unit) {
-        val tools = ToolBox(ws, mode)
+        val all = if (allowDelegate) extras + DelegateTool(provider, ws, extras) else extras
+        val tools = ToolBox(ws, mode, all)
         history += Msg.User(userText)
         try {
             repeat(maxSteps) {

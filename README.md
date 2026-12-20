@@ -1,30 +1,39 @@
-# Mobile AI Coder Ultimate
+<p align="center"><img src="docs/icon.png" width="120" alt="Mobile AI Coder icon"></p>
 
-An Android app that runs a tool-using AI coding agent directly on your phone, no computer needed.
-Kotlin + Jetpack Compose, AMOLED black with an emerald (#00FF88) accent.
+# Mobile AI Coder
 
-> **Status: v0.1.0 foundation.** The master spec is large; this release implements a real, tested core and
-> is explicit about what is not built yet. Nothing in the UI is a mock-up: every button does what it says.
+An Android app that runs a tool-using AI coding agent directly on your phone — no computer needed.
+Kotlin + Jetpack Compose, warm Claude-style design (terracotta accent, light and dark).
 
-**Download (Android):** [mobile-ai-coder-v0.1.0.apk](https://github.com/Sjefke123/mobile-ai-coder-ultimate/raw/main/releases/mobile-ai-coder-v0.1.0.apk) — open it on your phone and allow "install unknown apps".
+**Download (Android):** [mobile-ai-coder-v0.2.0.apk](https://github.com/Sjefke123/mobile-ai-coder-ultimate/raw/main/releases/mobile-ai-coder-v0.2.0.apk) — open it on your phone and allow "install unknown apps". (Debug-signed build.)
 
-## What works today
+> **v0.2.0.** Everything listed under "Works" is implemented and covered by unit tests on the JVM.
+> The UI has **not yet been run on a physical device or emulator** — please report crashes.
+
+## Works
 
 | Area | Details |
 |---|---|
-| AI providers | API-key accounts for Anthropic Claude, OpenAI, Google Gemini (OpenAI endpoint), OpenRouter, DeepSeek, Mistral, Groq, Together, xAI, Ollama, LM Studio, custom OpenAI-compatible and custom Anthropic-compatible servers. Multiple accounts, switch active account, per-account model, connection test, delete. |
-| Key storage | AES-256-GCM key in the Android Keystore; secrets are never logged and never put in error messages. |
-| Coding agent | Real tool loop: `list_dir`, `read_file`, `search`, `write_file`, `edit_file`, `delete_path`, `run_command`. Loads `AGENTS.md` / `CLAUDE.md` from the project as instructions. Stop button. |
-| Safety | Every write/edit/delete/command needs your explicit approval (shown first). Plan mode exposes read-only tools only. Paths are sandboxed to the project (`../` and symlink escapes rejected). Every overwrite/delete is backed up and undoable. |
-| Projects | Create / open / delete sandboxed projects in the app's private storage. |
-| Terminal | Runs Android's own shell inside the project folder with a timeout. |
+| AI providers | API-key accounts: Anthropic Claude, OpenAI, Google Gemini, OpenRouter, DeepSeek, Mistral, Groq, Together, xAI, Ollama, LM Studio, custom OpenAI- and Anthropic-compatible servers. Multiple accounts, switching, per-account model, connection test. Keys sit in the Android Keystore (AES-256-GCM). |
+| Model routing | Optional automatic Fast/Strong selection per request, ordered fallback to other accounts when one fails. |
+| Agent | Real tool loop: list/read/search/write/edit/delete files, run shell commands, load skills, git status/diff/commit, ADB shell, MCP tools. **Every change or command needs your approval.** Plan mode is read-only. Stop button, undo, resumable sessions per project, `AGENTS.md`/`CLAUDE.md` are read as project instructions. |
+| Specialist agents | `delegate` tool: architect, debugger, tester, security, reviewer, performance, docs and UI agents analyse read-only and report back (so they cannot overwrite each other's files); the main agent applies changes. Not parallel. |
+| Files & editor | File browser, create/delete, editor with syntax highlighting, line numbers, find/replace, JSON formatting, live HTML preview in a WebView. |
+| Git | init, clone (token for private repos), status, diff, commit, pull, push — push shows the commits to be sent and asks first. Pure-Java JGit. |
+| Skills | `SKILL.md` skills: create, global or per-project, enable/disable, search, install from a GitHub/https URL (validated). The agent sees the skill list and loads what's relevant. |
+| MCP | Remote MCP servers over Streamable HTTP (JSON or SSE), bearer token, connection test, tools exposed to the agent. |
+| ADB | Real ADB protocol client over TCP with RSA auth: `adb connect host:port`, `adb shell …` in the terminal and as an agent tool. See limits below. |
+| Terminal | Android's shell in the project folder (timeout, output cap). |
+| Projects | Sandboxed storage; ZIP import/export through the system file picker (zip-slip protected). |
 
-## Not built yet (roadmap)
+## Limits (not built / not possible without more)
 
-On-device llama.cpp models, OAuth / Google sign-in, MCP client, skills, plugins, Git (clone/commit/push),
-multi-agent orchestration, syntax-highlighting editor, live preview, Linux userland (Termux-style) for
-Python/Node/Gradle on the phone, model router, persistent sessions, SAF import/export.
-Claude/ChatGPT *subscription* logins are intentionally not implemented: only official API keys are used.
+* **On-device models (llama.cpp):** not built — needs a native NDK build and model download management.
+* **Google / OpenAI / Claude OAuth logins:** not built — they need client IDs registered to the app owner. Claude/ChatGPT *subscription* logins are intentionally not used; official API keys only.
+* **Linux userland (Python, Node, Gradle, Rust… on the phone):** not built. The terminal only has what Android's own shell offers, so the app cannot build Android projects on the phone itself.
+* **ADB:** plain TCP only (emulators, TV boxes, Raspberry Pi, devices with `adb tcpip 5555`). Android 11+ *Wireless debugging* pairing (TLS), USB, `install`/`push`/`pull` are not supported. The first connection shows an "Allow debugging?" prompt on the target.
+* **MCP:** no local stdio servers (Android cannot spawn them); remote only.
+* No LSP / autocomplete; one terminal tab; the multi-agent mode is advisory, not parallel.
 
 ## Build
 
@@ -32,11 +41,11 @@ Claude/ChatGPT *subscription* logins are intentionally not implemented: only off
 ./gradlew :app:testDebugUnitTest :app:assembleDebug     # APK: app/build/outputs/apk/debug/app-debug.apk
 ```
 
-GitHub Actions (`.github/workflows/build.yml`) builds the debug APK on every push; download it from the run's
-*Artifacts* — you can do this on the phone itself.
+`.github/workflows/build.yml` builds the debug APK on every push (download from the run's *Artifacts*).
+The release build is unminified and signed with the debug key; create your own keystore before publishing.
 
-## Verified
+## Tests
 
-* 10 JVM unit tests pass (sandbox escape, backup/undo, unique-edit rule, search/run/timeout, Anthropic + OpenAI request/response mapping incl. tool calls, error handling without leaking keys, agent loop honouring approve/deny and plan mode).
-* Debug and release APKs compile. **Not yet run on a physical device or emulator** — please report any crash.
-* The release APK is signed with the debug key; create your own keystore before publishing.
+17 JVM tests: sandbox/undo/search/run, Anthropic + OpenAI request/response mapping, agent loop approve/deny and plan mode,
+specialist delegation, Git commit/diff/push/clone against a local remote, skills, MCP (JSON + SSE), routing + fallback,
+session persistence, ZIP (incl. zip-slip), and the ADB handshake against a fake adbd (RSA signature + public key blob verified).

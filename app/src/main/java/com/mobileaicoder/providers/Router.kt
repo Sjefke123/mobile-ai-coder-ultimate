@@ -1,0 +1,36 @@
+package com.mobileaicoder.providers
+
+import com.mobileaicoder.agent.Mode
+
+data class RoutingConfig(val auto: Boolean = false, val fallback: Boolean = true)
+
+object Router {
+    private val heavy = listOf("architect", "refactor", "entire", "whole", "from scratch", "design", "complete app", "security", "review", "migrate", "bug", "debug", "fix")
+
+    fun wantedTier(prompt: String, mode: Mode): Tier =
+        if (mode == Mode.AGENT && prompt.length < 200 && heavy.none { prompt.contains(it, true) }) Tier.FAST else Tier.STRONG
+
+    /** Accounts in the order they should be tried. */
+    fun order(accounts: List<Account>, activeId: String?, prompt: String, mode: Mode, cfg: RoutingConfig): List<Account> {
+        val active = accounts.firstOrNull { it.id == activeId }
+        val first = if (cfg.auto) accounts.firstOrNull { it.tier == wantedTier(prompt, mode) } ?: active else active
+        val chosen = listOfNotNull(first)
+        if (chosen.isEmpty() && accounts.isNotEmpty()) return accounts
+        return if (cfg.fallback) (chosen + listOfNotNull(active) + accounts).distinctBy { it.id } else chosen
+    }
+}
+
+/** Tries accounts in order; moves on to the next one when a provider call fails. */
+class FallbackProvider(private val accounts: List<Account>, private val onSwitch: (String) -> Unit = {}, private val make: (Account) -> AiProvider = { it.toProvider() }) : AiProvider {
+    override suspend fun chat(system: String, history: List<Msg>, tools: List<ToolDef>): AiReply {
+        var last: ProviderException? = null
+        for ((i, a) in accounts.withIndex()) {
+            try { return make(a).chat(system, history, tools) }
+            catch (e: ProviderException) {
+                last = e
+                if (i < accounts.lastIndex) onSwitch("${a.label} failed (${e.message?.take(80)}); trying ${accounts[i + 1].label}")
+            }
+        }
+        throw last ?: ProviderException("No AI account configured")
+    }
+}
