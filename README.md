@@ -6,6 +6,8 @@ Kotlin + Jetpack Compose, AMOLED black with an emerald (#00FF88) accent.
 > **Status: v0.1.0 foundation.** The master spec is large; this release implements a real, tested core and
 > is explicit about what is not built yet. Nothing in the UI is a mock-up: every button does what it says.
 
+**Download (Android):** [mobile-ai-coder-v0.1.0.apk](https://github.com/Sjefke123/mobile-ai-coder-ultimate/raw/main/releases/mobile-ai-coder-v0.1.0.apk) — open it on your phone and allow "install unknown apps".
+
 ## What works today
 
 | Area | Details |
