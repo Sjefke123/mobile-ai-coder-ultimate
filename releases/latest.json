@@ -1,7 +1,7 @@
 {
-  "versionCode": 7,
-  "versionName": "0.7.0",
-  "apkUrl": "https://github.com/Sjefke123/mobile-ai-coder-ultimate/raw/main/releases/mobile-ai-coder-v0.7.0.apk",
-  "sha256": "fdcb26fdb22f7c7d95f8eabe8a14651bdb6f881bb7ad293afbb7e8bbced260e6",
-  "notes": "New layout (Chats first), ADB terminal with suggestions and USB, GPU option, fix for the on-phone model start error."
+  "versionCode": 8,
+  "versionName": "0.7.1",
+  "apkUrl": "https://github.com/Sjefke123/mobile-ai-coder-ultimate/raw/main/releases/mobile-ai-coder-v0.7.1.apk",
+  "sha256": "005367cd2c024f7f2476b4f064b771e13290e407048e9d5c32d7a660043cd7ee",
+  "notes": "Better Web tab, crash report, safer local AI (right model per chat, bigger models)."
 }
