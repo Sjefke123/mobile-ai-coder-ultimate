@@ -91,11 +91,25 @@ fun RoutingScreen(s: AppState) {
 }
 
 @Composable
-fun AboutScreen() {
+fun AboutScreen(s: AppState) {
+    val (_, name) = remember { s.currentVersion() }
     Column(Modifier.padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("Mobile AI Coder", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.primary)
-        Text("v0.2.0", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text("Working: API-key accounts (Claude, OpenAI, Gemini, OpenRouter, DeepSeek, Mistral, Groq, Together, xAI, Ollama, LM Studio, custom) with auto-routing and fallback; tool-using agent with approvals, plan mode, undo, resumable sessions; specialist agents (architect, debugger, tester, security, reviewer, performance, docs, UI) via delegate; Git (init/clone/commit/diff/pull/push with review); code editor with highlighting, find/replace and HTML preview; skills; remote MCP servers; ADB over TCP; terminal; ZIP import/export.")
-        Text("Not available: on-device llama.cpp models, Google/OpenAI/Claude OAuth logins (need registered client IDs), Linux userland (Python/Node/Gradle on the phone), LSP, Wi-Fi-pairing ADB, local stdio MCP servers.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Version $name", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Updates", style = MaterialTheme.typography.titleMedium)
+                s.update?.let { Text("New: ${it.versionName}" + if (it.notes.isNotBlank()) " — ${it.notes}" else "") }
+                if (s.updateProgress >= 0) LinearProgressIndicator(progress = { s.updateProgress / 100f }, modifier = Modifier.fillMaxWidth())
+                if (s.updateStatus.isNotBlank()) Text(s.updateStatus, fontSize = 13.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { s.checkUpdate(silent = false) }) { Text("Check for updates") }
+                    if (s.update != null) Button(onClick = { s.downloadAndInstall() }, enabled = s.updateProgress < 0) { Text("Update now") }
+                }
+                Text("Updates come from this project's GitHub page; the download is checked with a checksum before installing.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        Text("Works: API-key accounts (Claude, OpenAI, Gemini, OpenRouter, DeepSeek, Mistral, Groq, Together, xAI, local servers) with auto-routing and fallback; coding agent with approvals, plan mode, undo and resumable chats; specialist agents; Git; editor with preview; skills; remote MCP; ADB over TCP; terminal; ZIP import/export.")
+        Text("Not available: models built into the app (use a local server such as Termux), Google/OpenAI/Claude OAuth logins, Linux userland (Python/Node/Gradle on the phone), LSP, Wi-Fi-pairing ADB, local stdio MCP servers.", color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

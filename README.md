@@ -5,8 +5,10 @@
 An Android app that runs a tool-using AI coding agent directly on your phone — no computer needed.
 Kotlin + Jetpack Compose, warm Claude-style design (terracotta accent, light and dark).
 
-**Download (Android):** [mobile-ai-coder-v0.3.0.apk](https://github.com/Sjefke123/mobile-ai-coder-ultimate/raw/main/releases/mobile-ai-coder-v0.3.0.apk) — open it on your phone and allow "install unknown apps". (Debug-signed build.)
+**Download (Android):** [mobile-ai-coder-v0.4.0.apk](https://github.com/Sjefke123/mobile-ai-coder-ultimate/raw/main/releases/mobile-ai-coder-v0.4.0.apk) — open it on your phone and allow "install unknown apps". (Debug-signed build.)
 
+> **v0.4.0 — in-app updates:** More → About → *Check for updates* (also checks at start). Updating needs v0.4.0 installed once by hand; later versions install over it. Signed with the fixed public debug key in `app/debug.keystore` (replace it with your own before any public release).
+>
 > **v0.3.0 — simplified.** First launch: pick Google / Claude / OpenAI / On-phone, paste one key, start chatting. Three tabs (Chat, Files, More); a project is created automatically; file edits are auto-approved by default (Undo available), while deletes, commands, git, ADB and MCP still ask. Every provider shows plain-language setup help.
 >
 > **v0.2 features below.** Everything listed under "Works" is implemented and covered by unit tests on the JVM.

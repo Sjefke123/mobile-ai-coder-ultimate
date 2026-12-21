@@ -8,3 +8,4 @@ captures/
 *.aab
 .kotlin/
 !releases/*.apk
+!app/debug.keystore

@@ -27,7 +27,7 @@ fun MoreScreen(s: AppState, goChat: () -> Unit) {
             names.forEachIndexed { i, n -> Tab(t == i, { t = i }, text = { Text(n) }) }
         }
         Box(Modifier.fillMaxSize()) {
-            when (t) { 0 -> ProjectsScreen(s, goChat); 1 -> AccountsScreen(s); 2 -> GitScreen(s); 3 -> TerminalScreen(s); 4 -> AdbScreen(s); 5 -> SkillsScreen(s); 6 -> McpScreen(s); 7 -> RoutingScreen(s); else -> AboutScreen() }
+            when (t) { 0 -> ProjectsScreen(s, goChat); 1 -> AccountsScreen(s); 2 -> GitScreen(s); 3 -> TerminalScreen(s); 4 -> AdbScreen(s); 5 -> SkillsScreen(s); 6 -> McpScreen(s); 7 -> RoutingScreen(s); else -> AboutScreen(s) }
         }
     }
 }

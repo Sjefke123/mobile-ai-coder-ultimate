@@ -61,6 +61,15 @@ fun AppRoot(s: AppState) {
         }
     }
 
+    s.update?.let { u ->
+        if (!s.updateDismissed) AlertDialog(
+            onDismissRequest = { s.updateDismissed = true },
+            title = { Text("Update available") },
+            text = { Text("Version ${u.versionName}" + if (u.notes.isNotBlank()) "\n${u.notes}" else "") },
+            confirmButton = { Button(onClick = { s.updateDismissed = true; s.downloadAndInstall(); tab = Tab.MORE }) { Text("Update now") } },
+            dismissButton = { TextButton(onClick = { s.updateDismissed = true }) { Text("Later") } },
+        )
+    }
     s.approval?.let { a ->
         AlertDialog(
             onDismissRequest = { s.answer(false) },

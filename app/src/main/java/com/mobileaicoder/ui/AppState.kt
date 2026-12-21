@@ -17,6 +17,8 @@ import com.mobileaicoder.mcp.McpServer
 import com.mobileaicoder.providers.*
 import com.mobileaicoder.security.SecureStore
 import com.mobileaicoder.skills.SkillManager
+import com.mobileaicoder.update.UpdateInfo
+import com.mobileaicoder.update.Updater
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -56,6 +58,11 @@ class AppState(app: Application) : AndroidViewModel(app) {
     val mcpServers = mutableStateListOf<McpServer>()
     val mcpStatus = mutableStateMapOf<String, String>()
     var adbTarget by mutableStateOf<String?>(null)
+    var update by mutableStateOf<UpdateInfo?>(null)
+    var updateDismissed by mutableStateOf(false)
+    var updateStatus by mutableStateOf("")
+    var updateProgress by mutableStateOf(-1)
+    private var updateFile: File? = null
     var fsVersion by mutableStateOf(0)   // bumped whenever files change so lists refresh
 
     private val history = mutableListOf<Msg>()
@@ -70,6 +77,7 @@ class AppState(app: Application) : AndroidViewModel(app) {
         store.get("mcp")?.let { runCatching { mcpServers.addAll(json.decodeFromString<List<McpServer>>(it)) } }
         adbTarget = store.get("adbtarget")
         autoEdit = store.get("autoedit") != "0"
+        checkUpdate(silent = true)
         refreshProjects()
         // zero-setup: always have a project open
         if (projects.isEmpty()) { File(projectsDir, "my-project").mkdirs(); refreshProjects() }
@@ -157,6 +165,50 @@ class AppState(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val r = try { withContext(Dispatchers.IO) { block(g) } } catch (e: Exception) { "Error: ${e.message?.take(300)}" }
             fsVersion++; onResult(r)
+        }
+    }
+
+    // ---- in-app update ----
+    fun currentVersion(): Pair<Int, String> {
+        val app = getApplication<Application>()
+        val pi = app.packageManager.getPackageInfo(app.packageName, 0)
+        return pi.longVersionCode.toInt() to (pi.versionName ?: "")
+    }
+
+    fun checkUpdate(silent: Boolean) {
+        viewModelScope.launch {
+            if (!silent) updateStatus = "Checking…"
+            try {
+                val info = withContext(Dispatchers.IO) { Updater.check(currentVersion().first) }
+                update = info; updateDismissed = false; updateFile = null
+                if (!silent) updateStatus = if (info == null) "You have the latest version (${currentVersion().second})." else "Version ${info.versionName} is available."
+            } catch (e: Exception) { if (!silent) updateStatus = "Could not check: ${e.message?.take(100)}" }
+        }
+    }
+
+    /** Downloads (once) and verifies the new APK, then opens Android's installer. */
+    fun downloadAndInstall() {
+        val info = update ?: return
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            try {
+                var f = updateFile
+                if (f == null || !f.exists()) {
+                    f = File(app.cacheDir, "updates/update.apk"); updateProgress = 0; updateStatus = "Downloading…"
+                    withContext(Dispatchers.IO) { Updater.download(info, f, onProgress = { updateProgress = it }) }
+                    updateFile = f
+                }
+                updateProgress = -1
+                if (!app.packageManager.canRequestPackageInstalls()) {
+                    updateStatus = "Allow \"install unknown apps\" for Mobile AI Coder in the screen that opens, go back, then tap Install again."
+                    app.startActivity(android.content.Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, android.net.Uri.parse("package:${app.packageName}")).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                    return@launch
+                }
+                val uri = androidx.core.content.FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", f)
+                app.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION))
+                updateStatus = "Tap Install in the Android screen. Your projects and keys are kept."
+            } catch (e: Exception) { updateProgress = -1; updateStatus = "Update failed: ${e.message?.take(150)}" }
         }
     }
 
