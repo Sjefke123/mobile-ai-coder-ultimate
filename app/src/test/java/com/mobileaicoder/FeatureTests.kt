@@ -218,3 +218,13 @@ class ServerFlagTests {
         combos.forEach { cfg -> cfg.serverArgs(java.io.File("/m.gguf"), 8080).filter { it.startsWith("-") }.forEach { assertTrue("llama-server does not know $it", it in supported) } }
     }
 }
+
+class WebAddressTests {
+    @Test fun normalizesWhatTheUserTypes() {
+        assertEquals("https://claude.ai", com.mobileaicoder.ui.normalizeAddress("claude.ai"))
+        assertEquals("https://a.b/c?d=1", com.mobileaicoder.ui.normalizeAddress("https://a.b/c?d=1"))
+        assertEquals("http://localhost:8080", com.mobileaicoder.ui.normalizeAddress("localhost:8080"))
+        assertEquals("http://192.168.1.5:3000/x", com.mobileaicoder.ui.normalizeAddress("192.168.1.5:3000/x"))
+        assertTrue(com.mobileaicoder.ui.normalizeAddress("best pizza near me").startsWith("https://www.google.com/search?q=best"))
+    }
+}

@@ -3,10 +3,11 @@ package com.mobileaicoder.providers
 import kotlinx.serialization.json.*
 
 /** Works with OpenAI, Gemini (OpenAI endpoint), OpenRouter, DeepSeek, Mistral, Groq, Together, xAI, Ollama, LM Studio and custom servers. */
-class OpenAiCompatProvider(private val baseUrl: String, private val apiKey: String, private val model: String) : AiProvider {
+class OpenAiCompatProvider(private val baseUrl: String, private val apiKey: String, private val model: String, private val temperature: Double? = null) : AiProvider {
 
     internal fun buildBody(system: String, history: List<Msg>, tools: List<ToolDef>): JsonObject = buildJsonObject {
         put("model", model)
+        temperature?.let { put("temperature", it); put("top_p", 0.9) }
         putJsonArray("messages") {
             if (system.isNotBlank()) addJsonObject { put("role", "system"); put("content", system) }
             history.forEach { m ->

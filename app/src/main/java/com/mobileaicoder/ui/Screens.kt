@@ -41,6 +41,7 @@ private enum class Tab(val label: String) { CHATS("Chats"), CODE("Code"), WEB("W
 @Composable
 fun AppRoot(s: AppState) {
     var tab by remember { mutableStateOf(Tab.CHATS) }
+    val web = remember { WebHolder() }   // web pages stay loaded when you switch tabs
     val snack = remember { SnackbarHostState() }
     LaunchedEffect(s.notice) { s.notice?.let { snack.showSnackbar(it); s.notice = null } }
 
@@ -64,12 +65,24 @@ fun AppRoot(s: AppState) {
             when (tab) {
                 Tab.CHATS -> AgentScreen(s, Session.Kind.CHAT)
                 Tab.CODE -> CodeScreen(s)
-                Tab.WEB -> WebScreen(s) { tab = Tab.CHATS }
+                Tab.WEB -> WebScreen(s, web) { tab = Tab.CHATS }
                 Tab.MORE -> MoreScreen(s) { tab = Tab.CODE }
             }
         }
     }
 
+    s.crashReport?.let { report ->
+        val clip = LocalClipboardManager.current
+        val ctx = LocalContext.current
+        AlertDialog(
+            onDismissRequest = { s.dismissCrash() }, title = { Text("The app closed unexpectedly last time") },
+            text = { Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text("Sorry about that. This is what went wrong; sending it to the developer helps to fix it.", fontSize = 13.sp)
+                Spacer(Modifier.height(8.dp)); SelectionContainer { Text(report.take(3000), fontFamily = FontFamily.Monospace, fontSize = 11.sp) } } },
+            confirmButton = { Button(onClick = { ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, report), "Share report").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); s.dismissCrash() }) { Text("Share report") } },
+            dismissButton = { Row { TextButton(onClick = { clip.setText(AnnotatedString(report)); s.notice = "Copied" }) { Text("Copy") }; TextButton(onClick = { s.dismissCrash() }) { Text("Dismiss") } } },
+        )
+    }
     s.update?.let { u ->
         if (!s.updateDismissed) AlertDialog(
             onDismissRequest = { s.updateDismissed = true },
@@ -271,6 +284,8 @@ private fun AgentScreen(s: AppState, kind: Session.Kind) {
             Spacer(Modifier.weight(1f))
             if (others > 0) Text("$others more working", fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
         }
+        if (s.activeAccount?.kind == ProviderKind.LOCAL_PHONE && s.localActiveSmall() && sess?.kind == Session.Kind.CHAT)
+            Text("This small on-phone model can be wrong. For facts, use a bigger model (More → Local AI) or a cloud AI.", fontSize = 11.sp, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 16.dp))
         if (sess?.running == true) Row(Modifier.fillMaxWidth().clickable { showActivity = true }.padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp); Spacer(Modifier.width(8.dp))
             Text(sess.action.ifBlank { "Working…" }, fontSize = 13.sp, color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f), maxLines = 1)

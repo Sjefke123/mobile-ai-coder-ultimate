@@ -23,13 +23,15 @@ object LocalModels {
         LocalModelSpec("c3", "Qwen2.5 3B (chat)", "Qwen/Qwen2.5-3B-Instruct-GGUF", "qwen2.5-3b-instruct-q4_k_m.gguf", 2000, "Chat", 8),
         LocalModelSpec("l1", "Llama 3.2 1B (chat)", "bartowski/Llama-3.2-1B-Instruct-GGUF", "Llama-3.2-1B-Instruct-Q4_K_M.gguf", 800, "Chat", 4),
         LocalModelSpec("l3", "Llama 3.2 3B (chat)", "bartowski/Llama-3.2-3B-Instruct-GGUF", "Llama-3.2-3B-Instruct-Q4_K_M.gguf", 2000, "Chat", 8),
+        LocalModelSpec("c7", "Qwen2.5 7B (chat, best answers)", "bartowski/Qwen2.5-7B-Instruct-GGUF", "Qwen2.5-7B-Instruct-Q4_K_M.gguf", 4700, "Chat", 12),
+        LocalModelSpec("q7", "Qwen2.5-Coder 7B (best code)", "bartowski/Qwen2.5-Coder-7B-Instruct-GGUF", "Qwen2.5-Coder-7B-Instruct-Q4_K_M.gguf", 4700, "Code", 12),
     )
 
-    /** Biggest model that fits comfortably: total RAM >= 10 GB -> 3B, >= 4.5 GB -> 1.5B, otherwise 0.5B. */
-    fun recommended(totalRamBytes: Long): LocalModelSpec = when {
-        totalRamBytes >= 10_000_000_000L -> all[2]
-        totalRamBytes >= 4_500_000_000L -> all[1]
-        else -> all[0]
+    /** The biggest model of the category that fits this phone's RAM (7B needs 12 GB, 3B 8 GB, 1.5B 5 GB). Bigger = fewer mistakes. */
+    fun recommended(totalRamBytes: Long, category: String = "Code"): LocalModelSpec {
+        val gb = totalRamBytes / 1_000_000_000.0
+        val pool = all.filter { it.category == category }
+        return pool.filter { gb >= it.minRamGb }.maxByOrNull { it.sizeMb } ?: pool.minBy { it.sizeMb }
     }
 
     /**

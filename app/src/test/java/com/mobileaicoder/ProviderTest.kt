@@ -46,6 +46,12 @@ class ProviderTest {
         server.shutdown()
     }
 
+    @Test fun localModelsGetLowTemperatureOthersDoNot() {
+        val low = OpenAiCompatProvider("http://x", "", "local", 0.3).buildBody("", listOf(Msg.User("q")), emptyList())
+        assertEquals(0.3, low["temperature"]!!.jsonPrimitive.double, 0.0001)
+        assertNull(OpenAiCompatProvider("http://x", "k", "m").buildBody("", listOf(Msg.User("q")), emptyList())["temperature"])
+    }
+
     @Test fun httpErrorSurfacesWithoutKey() = runBlocking {
         val server = MockWebServer().apply { start() }
         server.enqueue(MockResponse().setResponseCode(401).setBody("bad key"))

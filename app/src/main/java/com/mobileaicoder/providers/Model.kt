@@ -50,7 +50,7 @@ data class Account(
 enum class Tier(val label: String) { FAST("Fast / cheap"), STRONG("Strong / reasoning") }
 
 fun Account.toProvider(): AiProvider =
-    if (kind.anthropicStyle) AnthropicProvider(baseUrl, apiKey, model) else OpenAiCompatProvider(baseUrl, apiKey, model)
+    if (kind.anthropicStyle) AnthropicProvider(baseUrl, apiKey, model) else OpenAiCompatProvider(baseUrl, apiKey, model, if (kind == ProviderKind.LOCAL_PHONE) 0.3 else null)
 
 /** Plain-language explanation shown under each provider: how to get access and how it works. */
 val ProviderKind.info: String get() = when (this) {

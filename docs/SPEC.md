@@ -29,6 +29,7 @@ No mock-ups, no dead buttons; limitations are documented instead of hidden.
 | Many more personas, own personas | Done (30+ built-in, custom ones, usable in chat and as agent advisers) |
 | ADB via Shizuku or something else; real terminal with suggestions; USB | Done: interactive ADB terminal (cwd, history, command suggestions, confirmation for risky commands) over Shizuku, root, network TCP or USB cable (OTG host) |
 | Organised UI: Chats as default tab, Code separate, grouped More menu, Web tab | Done in 0.7.0 (tabs: Chats / Code / Web / More; Files live inside Code) |
+| Local AI must not make mistakes / crashes | Improved in 0.7.1 (bigger recommended models, role-matched model, low temperature, no-guessing prompt, crash report). A small model can still be wrong — the app warns; use 7B or a cloud AI for facts |
 | Fix error "invalid argument: --mlock" | Fixed: newer llama.cpp uses `--load-mode`; a test now checks every server flag against the list generated from the bundled llama.cpp source |
 | Give a direct download link / save / share whatever the AI makes | Done: Share sheet, Save, and a secret-gist link for text files |
 | Folder on the phone (not Downloads) where everything goes automatically | Done: `Documents/MobileAICoder/<project>/…`, pictures in `Pictures/MobileAICoder` (no permission needed). Working copies stay in private storage |

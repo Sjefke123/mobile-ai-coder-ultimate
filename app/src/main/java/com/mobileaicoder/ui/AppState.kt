@@ -66,7 +66,9 @@ class Session(val kind: Kind, val name: String, val dir: File) {
 }
 
 class AppState(private val app: Application) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    /** An unexpected error in any background job becomes a message instead of closing the whole app. */
+    private val errorHandler = CoroutineExceptionHandler { _, e -> notice = "Error: ${e.message?.take(140) ?: e.javaClass.simpleName}" }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + errorHandler)
     private val store = SecureStore(app)
     private val json = Json { ignoreUnknownKeys = true }
     private val base = File(app.filesDir, "MobileAICoder").also { r -> listOf("projects", "chats", "models", "skills", "images").forEach { File(r, it).mkdirs() } }
@@ -94,6 +96,8 @@ class AppState(private val app: Application) {
     val customPersonas = mutableStateListOf<Persona>()
     fun addPersona(label: String, prompt: String) { customPersonas += Persona("custom-" + UUID.randomUUID().toString().take(6), label.trim(), "Mine", prompt.trim()); store.put("personas", json.encodeToString(customPersonas.toList())) }
     fun removePersona(id: String) { customPersonas.removeAll { it.id == id }; store.put("personas", json.encodeToString(customPersonas.toList())) }
+    var crashReport by mutableStateOf<String?>(null)
+    fun dismissCrash() { com.mobileaicoder.CrashReporter.clear(app); crashReport = null }
     var notice by mutableStateOf<String?>(null)
     var fsVersion by mutableStateOf(0)
 
@@ -119,6 +123,7 @@ class AppState(private val app: Application) {
     private val mcpClients = mutableMapOf<String, McpClient>()
 
     private fun bootstrap() {
+        crashReport = com.mobileaicoder.CrashReporter.pendingReport(app)
         androidx.core.content.ContextCompat.registerReceiver(app, usbReceiver, android.content.IntentFilter(usbAction), androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
         store.get("accounts")?.let { runCatching { accounts.addAll(json.decodeFromString<List<Account>>(it)) } }
         activeAccountId = store.get("active") ?: accounts.firstOrNull()?.id
@@ -434,7 +439,10 @@ class AppState(private val app: Application) {
     val totalRamBytes: Long by lazy { android.app.ActivityManager.MemoryInfo().also { (app.getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager).getMemoryInfo(it) }.totalMem }
     fun gpuBinaryPresent() = File(nativeDir, "libllamaserver_vk.so").isFile
     fun cpuDescription() = if (NativeBins.hasDotprod(NativeBins.cpuInfo())) "fast CPU build (dot-product)" else "compatible CPU build"
-    fun localSpec(): LocalModelSpec = LocalModels.recommended(totalRamBytes)
+    fun localSpec(category: String = "Chat"): LocalModelSpec = LocalModels.recommended(totalRamBytes, category)
+    private fun categoryOf(f: File) = LocalModels.all.firstOrNull { fileOf(it).name == f.name }?.category ?: "Chat"
+    /** Small models (under about 1.5 GB) make more mistakes; the UI warns about them. */
+    fun localActiveSmall(): Boolean = localFiles.firstOrNull { it.name == localActiveModel }?.let { it.length() < 1_500_000_000L } ?: false
     fun refreshLocalFiles() { localFiles.clear(); localFiles.addAll(modelsDir.listFiles()?.filter { it.name.endsWith(".gguf") && LocalModels.looksLikeGguf(it) }?.sortedBy { it.name }.orEmpty()) }
     fun fileOf(spec: LocalModelSpec) = File(modelsDir, spec.fileName)
     val localInstalled: Boolean get() = localFiles.isNotEmpty()
@@ -508,12 +516,20 @@ class AppState(private val app: Application) {
     }
     fun stopLocal() { localServer.stop(); localActiveModel = null; localStatus = "Stopped."; refreshBackground() }
 
-    /** Android may have stopped the model while the app was away; bring it back before using it. */
+    /**
+     * Makes sure the right on-device model is loaded for this chat: a chat model for Chats, a coder model for Code.
+     * Android may have stopped the model while the app was away, so it is restarted here. Never throws.
+     */
     private suspend fun ensureLocalRunning(s: Session): String? = withContext(Dispatchers.IO) {
-        if (localServer.isHealthy()) return@withContext null
-        val f = localFiles.firstOrNull { it.name == localActiveModel } ?: localFiles.firstOrNull() ?: return@withContext "The on-phone model is not installed. Open More → Local AI."
-        s.action = "Starting the on-phone model…"; s.log("Starting on-phone model ${f.name}")
-        launchLocalServer(f)
+        try {
+            val want = if (s.kind == Session.Kind.CODE) "Code" else "Chat"
+            val preferred = localFiles.filter { categoryOf(it) == want }.maxByOrNull { it.length() }
+                ?: localFiles.firstOrNull { it.name == localActiveModel } ?: localFiles.maxByOrNull { it.length() }
+                ?: return@withContext "The on-phone model is not installed. Open More → Local AI."
+            if (localServer.isHealthy() && (localActiveModel == preferred.name || localActiveModel == null)) return@withContext null
+            s.action = "Loading the on-phone model…"; s.log("Loading ${preferred.name}${if (localActiveModel != null && localActiveModel != preferred.name) " (better suited for ${want.lowercase()})" else ""}")
+            launchLocalServer(preferred)
+        } catch (e: Exception) { "The on-phone model could not be started: ${e.message?.take(160)}" }
     }
 
     // ---- background work (foreground service) ----
@@ -591,7 +607,9 @@ class AppState(private val app: Application) {
                 }
                 if (speakAnswers && lastAnswer.isNotBlank()) speak(lastAnswer)
                 if (code && autoSave && s.changed.isNotEmpty()) autoExport(s, ws)
-            } finally {
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { s.lines += ChatLine(ChatLine.Kind.ERROR, "Something went wrong: ${e.message?.take(200) ?: e.javaClass.simpleName}"); s.log("Error: ${e.message?.take(80)}") }
+            finally {
                 // never leave a dangling tool_use in the history that the API would reject next turn
                 if (s.history.lastOrNull() is Msg.Assistant && (s.history.last() as Msg.Assistant).toolCalls.isNotEmpty()) while (s.history.size > mark) s.history.removeAt(s.history.size - 1)
                 s.running = false; s.approval = null; s.action = ""

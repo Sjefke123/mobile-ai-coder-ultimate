@@ -36,13 +36,21 @@ class KeepAliveService : Service() {
                 .setContentText(text).setOngoing(true).setContentIntent(open).build()
         }
 
-        /** [text] null = nothing is running, stop the service. */
+        private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+        @Volatile private var wanted: String? = null
+
+        /** [text] null = nothing is running. The service is only stopped a few seconds later, never right after it was started
+         *  (Android crashes the app if a foreground service is stopped before it could call startForeground). */
         @Synchronized fun set(ctx: Context, text: String?) {
             val app = ctx.applicationContext
-            if (text == null) { if (started) { app.stopService(Intent(app, KeepAliveService::class.java)); started = false }; return }
+            wanted = text
+            if (text == null) {
+                handler.postDelayed({ synchronized(this) { if (wanted == null && started) { runCatching { app.stopService(Intent(app, KeepAliveService::class.java)) }; started = false } } }, 5000)
+                return
+            }
             if (!started) {
-                try { app.startForegroundService(Intent(app, KeepAliveService::class.java).putExtra("text", text)); started = true } catch (e: Exception) { /* app not allowed to start it right now; work continues while visible */ }
-            } else app.getSystemService(NotificationManager::class.java).notify(ID, notification(app, text))
+                try { app.startForegroundService(Intent(app, KeepAliveService::class.java).putExtra("text", text)); started = true } catch (e: Exception) { /* not allowed to start right now; work continues while the app is visible */ }
+            } else runCatching { app.getSystemService(NotificationManager::class.java).notify(ID, notification(app, text)) }
         }
     }
 }

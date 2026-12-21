@@ -16,6 +16,10 @@ class LocalModelTest {
         assertEquals("q05", LocalModels.recommended(3_500_000_000L).id)
         assertEquals("q15", LocalModels.recommended(7_500_000_000L).id)
         assertEquals("q3", LocalModels.recommended(11_500_000_000L).id)
+        assertEquals("q7", LocalModels.recommended(15_900_000_000L).id)                 // a 16 GB phone gets the 7B coder
+        assertEquals("c7", LocalModels.recommended(15_900_000_000L, "Chat").id)          // ... and the 7B chat model for chats
+        assertEquals("c3", LocalModels.recommended(9_000_000_000L, "Chat").id)
+        assertEquals("l1", LocalModels.recommended(3_500_000_000L, "Chat").id)
     }
 
     private fun gguf(n: Int) = ByteArray(n) { if (it < 4) "GGUF"[it].code.toByte() else (it % 7).toByte() }

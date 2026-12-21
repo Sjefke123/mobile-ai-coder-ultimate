@@ -91,13 +91,13 @@ fun LocalAiScreen(s: AppState) {
 
         Text("Models", style = MaterialTheme.typography.titleSmall)
         Text("Recommended for your phone is marked ★. Downloads continue in the background.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        val rec = s.localSpec().id
+        val rec = setOf(s.localSpec("Chat").id, s.localSpec("Code").id)
         LocalModels.all.forEach { m ->
             val f = s.fileOf(m); val have = s.localFiles.any { it.name == f.name }; val fits = ramGb >= m.minRamGb
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
                 Row(Modifier.padding(start = 12.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text((if (m.id == rec) "★ " else "") + m.label, style = MaterialTheme.typography.titleSmall)
+                        Text((if (m.id in rec) "★ " else "") + m.label, style = MaterialTheme.typography.titleSmall)
                         Text("${m.category} · ~${m.sizeMb} MB · needs ~${m.minRamGb} GB RAM" + if (!fits) " · may not fit" else "", fontSize = 12.sp, color = if (fits) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
                     }
                     if (have) { TextButton(onClick = { s.startLocal(f) }, enabled = !s.localBusy) { Text(if (s.localActiveModel == f.name) "Restart" else "Use") }; IconButton(onClick = { s.deleteLocalModel(f) }) { Icon(Icons.Default.Delete, "Delete model") } }
@@ -137,7 +137,7 @@ fun LocalAiScreen(s: AppState) {
         toggle("Compact memory (8-bit cache)", "About half the context memory, tiny quality loss", draft.kvQuant, { draft = draft.copy(kvQuant = it) })
         toggle("Use GPU", if (s.gpuBinaryPresent()) "Experimental; falls back to CPU if it fails" else "Not included in this version", draft.gpu, { draft = draft.copy(gpu = it) }, s.gpuBinaryPresent())
         toggle("Keep running in background", "Shows a notification and uses battery", draft.keepRunning, { draft = draft.copy(keepRunning = it) })
-        val est = draft.estimateRamMb(activeSpec?.sizeMb ?: s.localSpec().sizeMb)
+        val est = draft.estimateRamMb(activeSpec?.sizeMb ?: s.localSpec("Chat").sizeMb)
         Text("Estimated RAM use: ~${est / 1000.0} GB of %.1f GB".format(ramGb), color = if (est / 1000.0 > ramGb * 0.7) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
         Button(onClick = { s.changeLocalSettings(draft) }, enabled = draft != s.localSettings) { Text(if (s.localActiveModel != null) "Apply and restart the model" else "Save settings") }
     }
@@ -180,58 +180,5 @@ fun PersonasScreen(s: AppState) {
             Text(g, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
             ps.forEach { p -> Text("• ${p.label}", fontSize = 13.sp) }
         }
-    }
-}
-
-
-@android.annotation.SuppressLint("SetJavaScriptEnabled")
-@Composable
-fun WebScreen(s: AppState, goChat: () -> Unit) {
-    val ctx = androidx.compose.ui.platform.LocalContext.current
-    val sites = listOf("Claude" to "https://claude.ai", "ChatGPT" to "https://chatgpt.com", "Gemini" to "https://gemini.google.com", "DeepSeek" to "https://chat.deepseek.com", "Google" to "https://www.google.com")
-    var site by remember { mutableIntStateOf(0) }
-    var progress by remember { mutableIntStateOf(100) }
-    var address by remember { mutableStateOf("") }
-    val views = remember { mutableMapOf<Int, android.webkit.WebView>() }
-    Column(Modifier.fillMaxSize()) {
-        androidx.compose.foundation.lazy.LazyRow(Modifier.padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            items(sites.size) { i -> FilterChip(site == i, { site = i }, label = { Text(sites[i].first, fontSize = 12.sp) }) }
-        }
-        Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(address, { address = it }, singleLine = true, placeholder = { Text("Type an address or search", fontSize = 13.sp) }, modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Go, keyboardType = androidx.compose.ui.text.input.KeyboardType.Uri),
-                keyboardActions = androidx.compose.foundation.text.KeyboardActions(onGo = {
-                    val a = address.trim(); val url = if (a.startsWith("http")) a else if ('.' in a && ' ' !in a) "https://$a" else "https://www.google.com/search?q=" + android.net.Uri.encode(a)
-                    views[site]?.loadUrl(url)
-                }))
-        }
-        Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = { views[site]?.takeIf { it.canGoBack() }?.goBack() }) { Text("Back") }
-            TextButton(onClick = { views[site]?.takeIf { it.canGoForward() }?.goForward() }) { Text("Forward") }
-            TextButton(onClick = { views[site]?.reload() }) { Text("Reload") }
-            TextButton(onClick = { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(views[site]?.url ?: sites[site].second))) }) { Text("Browser") }
-            TextButton(onClick = {
-                val v = views[site] ?: return@TextButton
-                v.evaluateJavascript("(function(){return document.body ? document.body.innerText : ''})()") { raw ->
-                    val text = runCatching { kotlinx.serialization.json.Json.parseToJsonElement(raw).let { (it as kotlinx.serialization.json.JsonPrimitive).content } }.getOrDefault("")
-                    if (text.isBlank()) s.notice = "This page has no readable text yet" else { s.askAboutPage(v.url ?: "", text); goChat() }
-                }
-            }) { Text("Ask AI") }
-        }
-        if (progress < 100) LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth())
-        key(site) {
-            androidx.compose.ui.viewinterop.AndroidView(modifier = Modifier.weight(1f).fillMaxWidth(), factory = { c ->
-                views.getOrPut(site) {
-                    android.webkit.WebView(c).apply {
-                        settings.javaScriptEnabled = true; settings.domStorageEnabled = true
-                        android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-                        webViewClient = object : android.webkit.WebViewClient() { override fun onPageFinished(view: android.webkit.WebView, url: String?) { if (site == sites.indexOfFirst { it.second == views.entries.firstOrNull { e -> e.value == view }?.let { sites[it.key].second } }) address = url ?: "" } }
-                        webChromeClient = object : android.webkit.WebChromeClient() { override fun onProgressChanged(view: android.webkit.WebView, p: Int) { progress = p } }
-                        loadUrl(sites[site].second)
-                    }
-                }.also { (it.parent as? android.view.ViewGroup)?.removeView(it) }
-            })
-        }
-        Text("Normal websites, signed in by you, with their own limits. \"Ask AI\" sends the text of the open page to your own AI in a new chat. Google may refuse \"Sign in with Google\" in an embedded browser; use e-mail login or Browser.", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp))
     }
 }
