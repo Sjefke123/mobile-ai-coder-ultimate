@@ -1,7 +1,7 @@
 {
-  "versionCode": 6,
-  "versionName": "0.6.0",
-  "apkUrl": "https://github.com/Sjefke123/mobile-ai-coder-ultimate/raw/main/releases/mobile-ai-coder-v0.6.0.apk",
-  "sha256": "4b2038469d2adfcb24f1d8549c0f610987410a6f944bb92ec843a10c46f4b1fe",
-  "notes": "Several chats at once, background work, pictures, voice, personas, team chats, local AI settings, ADB via Shizuku."
+  "versionCode": 7,
+  "versionName": "0.7.0",
+  "apkUrl": "https://github.com/Sjefke123/mobile-ai-coder-ultimate/raw/main/releases/mobile-ai-coder-v0.7.0.apk",
+  "sha256": "fdcb26fdb22f7c7d95f8eabe8a14651bdb6f881bb7ad293afbb7e8bbced260e6",
+  "notes": "New layout (Chats first), ADB terminal with suggestions and USB, GPU option, fix for the on-phone model start error."
 }
