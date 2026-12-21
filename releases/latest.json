@@ -1,7 +1,7 @@
 {
-  "versionCode": 5,
-  "versionName": "0.5.0",
-  "apkUrl": "https://github.com/Sjefke123/mobile-ai-coder-ultimate/raw/main/releases/mobile-ai-coder-v0.5.0.apk",
-  "sha256": "0ba9d1a335a28fd70966881f05f014093aa31ceddaa9ac5564157a04f68ae38b",
-  "notes": "AI on your phone in one tap (built-in llama.cpp, no Termux)."
+  "versionCode": 6,
+  "versionName": "0.6.0",
+  "apkUrl": "https://github.com/Sjefke123/mobile-ai-coder-ultimate/raw/main/releases/mobile-ai-coder-v0.6.0.apk",
+  "sha256": "4b2038469d2adfcb24f1d8549c0f610987410a6f944bb92ec843a10c46f4b1fe",
+  "notes": "Several chats at once, background work, pictures, voice, personas, team chats, local AI settings, ADB via Shizuku."
 }
