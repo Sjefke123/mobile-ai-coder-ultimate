@@ -1,0 +1,112 @@
+package com.mobileaicoder.local
+
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import java.io.File
+import java.util.concurrent.TimeUnit
+
+data class LocalModelSpec(val id: String, val label: String, val repo: String, val fileName: String, val sizeMb: Int)
+
+object LocalModels {
+    const val PORT = 8080
+    const val BASE_URL = "http://127.0.0.1:$PORT/v1"
+    const val HF_BASE = "https://huggingface.co"
+
+    val all = listOf(
+        LocalModelSpec("q05", "Qwen2.5-Coder 0.5B (tiny)", "Qwen/Qwen2.5-Coder-0.5B-Instruct-GGUF", "qwen2.5-coder-0.5b-instruct-q4_k_m.gguf", 400),
+        LocalModelSpec("q15", "Qwen2.5-Coder 1.5B", "Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF", "qwen2.5-coder-1.5b-instruct-q4_k_m.gguf", 1000),
+        LocalModelSpec("q3", "Qwen2.5-Coder 3B", "Qwen/Qwen2.5-Coder-3B-Instruct-GGUF", "qwen2.5-coder-3b-instruct-q4_k_m.gguf", 2000),
+    )
+
+    /** Biggest model that fits comfortably: total RAM >= 10 GB -> 3B, >= 4.5 GB -> 1.5B, otherwise 0.5B. */
+    fun recommended(totalRamBytes: Long): LocalModelSpec = when {
+        totalRamBytes >= 10_000_000_000L -> all[2]
+        totalRamBytes >= 4_500_000_000L -> all[1]
+        else -> all[0]
+    }
+
+    /**
+     * Asks Hugging Face which files the repo has and picks the single-file Q4_K_M quantisation, so a renamed file does not
+     * break the download. Falls back to the expected name if the lookup fails.
+     */
+    fun resolveUrl(spec: LocalModelSpec, client: OkHttpClient = OkHttpClient(), base: String = HF_BASE): String {
+        val name = try {
+            client.newCall(Request.Builder().url("$base/api/models/${spec.repo}").build()).execute().use { r ->
+                val files = kotlinx.serialization.json.Json.parseToJsonElement(r.body!!.string()).jsonObject["siblings"]!!.jsonArray
+                    .map { it.jsonObject["rfilename"]!!.jsonPrimitive.content }
+                files.firstOrNull { it.endsWith(".gguf", true) && it.contains("q4_k_m", true) && !Regex("-\\d{5}-of-\\d{5}").containsMatchIn(it) } ?: spec.fileName
+            }
+        } catch (e: Exception) { spec.fileName }
+        return "$base/${spec.repo}/resolve/main/$name"
+    }
+
+    fun looksLikeGguf(f: File): Boolean = f.isFile && f.length() > 4 && f.inputStream().use { i -> ByteArray(4).also { i.read(it) }.decodeToString() == "GGUF" }
+}
+
+/** Resumable model download (HTTP Range). Writes to `<dest>.part` and renames when complete and valid. */
+class ModelDownloader(private val client: OkHttpClient = OkHttpClient.Builder().readTimeout(60, TimeUnit.SECONDS).build()) {
+    fun download(url: String, dest: File, onProgress: (done: Long, total: Long) -> Unit) {
+        dest.parentFile?.mkdirs()
+        val part = File(dest.path + ".part")
+        val have = if (part.exists()) part.length() else 0L
+        val req = Request.Builder().url(url).apply { if (have > 0) header("Range", "bytes=$have-") }.build()
+        client.newCall(req).execute().use { r ->
+            if (r.code == 416) { part.delete(); throw IllegalStateException("Download state was stale, please tap again") }
+            require(r.isSuccessful) { "Download failed (HTTP ${r.code})" }
+            val resumed = r.code == 206
+            val body = r.body!!
+            val total = (if (resumed) have else 0L) + body.contentLength()
+            var done = if (resumed) have else 0L
+            java.io.FileOutputStream(part, resumed).use { out ->
+                body.byteStream().use { input ->
+                    val buf = ByteArray(128 * 1024)
+                    while (true) { val n = input.read(buf); if (n < 0) break; out.write(buf, 0, n); done += n; onProgress(done, total) }
+                }
+            }
+            if (total > 0 && done < total) throw IllegalStateException("Connection lost at ${done * 100 / total}% — tap again to resume")
+        }
+        if (!LocalModels.looksLikeGguf(part)) { part.delete(); throw IllegalStateException("Downloaded file is not a valid model") }
+        dest.delete(); part.renameTo(dest)
+    }
+}
+
+/** Runs the bundled llama-server binary as a child process on 127.0.0.1 (OpenAI-compatible, supports tool calls with --jinja). */
+class LocalServer(private val exe: File, private val port: Int = LocalModels.PORT, private val client: OkHttpClient = OkHttpClient.Builder().callTimeout(2, TimeUnit.SECONDS).build()) {
+    private var proc: Process? = null
+    private var reader: Thread? = null
+    private val tail = ArrayDeque<String>()
+
+    val available: Boolean get() = exe.isFile
+
+    fun isHealthy(): Boolean = try {
+        client.newCall(Request.Builder().url("http://127.0.0.1:$port/health").build()).execute().use { it.code == 200 }
+    } catch (e: Exception) { false }
+
+    @Synchronized fun start(model: File, ctx: Int = 8192, threads: Int = 4) {
+        stop()
+        require(exe.isFile) { "On-device models are not supported on this phone's CPU type" }
+        tail.clear()
+        val p = ProcessBuilder(exe.path, "-m", model.path, "--host", "127.0.0.1", "--port", port.toString(), "-c", ctx.toString(), "-t", threads.toString(), "--jinja", "--no-webui", "-np", "1")
+            .redirectErrorStream(true).start()
+        proc = p
+        reader = Thread { p.inputStream.bufferedReader().forEachLine { l -> synchronized(tail) { tail.addLast(l); if (tail.size > 40) tail.removeFirst() } } }.apply { isDaemon = true; start() }
+    }
+
+    /** Waits until the model is loaded. Returns null when ready, otherwise an error message. */
+    fun waitHealthy(timeoutMs: Long = 180_000): String? {
+        val end = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < end) {
+            if (isHealthy()) return null
+            val p = proc
+            if (p == null || !p.isAlive) { reader?.join(2000); return "The model could not start (exit ${p?.let { runCatching { it.exitValue() }.getOrNull() }}).\n" + logTail().takeLast(400) }
+            Thread.sleep(500)
+        }
+        return "The model took too long to load. Close other apps and try again."
+    }
+
+    fun logTail(): String = synchronized(tail) { tail.joinToString("\n") }
+    @Synchronized fun stop() { proc?.destroy(); proc = null }
+}

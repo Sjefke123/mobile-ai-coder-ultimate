@@ -129,14 +129,29 @@ fun ProjectsScreen(s: AppState, openAgent: () -> Unit) {
 }
 
 @Composable
+fun LocalModelCard(s: AppState) {
+    val spec = remember { s.localSpec() }
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (!s.localSupported) Text("This phone's processor type is not supported for on-device AI. Use a cloud key instead.", color = MaterialTheme.colorScheme.error)
+        else {
+            if (!s.localInstalled || s.localBusy) Text("Recommended for your phone: ${spec.label} (~${spec.sizeMb} MB)", style = MaterialTheme.typography.titleSmall)
+            if (s.localProgress >= 0) LinearProgressIndicator(progress = { s.localProgress / 100f }, modifier = Modifier.fillMaxWidth())
+            Button(onClick = { s.installLocalModel() }, enabled = !s.localBusy, modifier = Modifier.fillMaxWidth()) {
+                Text(if (s.localInstalled) "Start on-phone AI" else "Install on-phone AI (1 tap)")
+            }
+            if (s.localInstalled && !s.localBusy) OutlinedButton(onClick = { s.removeLocalModel() }) { Text("Remove model from this phone") }
+        }
+        if (s.localStatus.isNotBlank()) Text(s.localStatus, fontSize = 13.sp, color = if (s.localStatus.startsWith("Failed") || s.localStatus.contains("could not")) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+    }
+}
+
+@Composable
 private fun SetupCard(s: AppState) {
     val ctx = LocalContext.current
     var kind by remember { mutableStateOf(ProviderKind.GEMINI) }
     var key by remember { mutableStateOf("") }
     var msg by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
-    var localUrl by remember(kind) { mutableStateOf(kind.defaultBaseUrl) }
-    var localModel by remember(kind) { mutableStateOf(kind.defaultModel) }
     val (label, url) = when (kind) {
         ProviderKind.ANTHROPIC -> "Claude" to "https://console.anthropic.com/settings/keys"
         ProviderKind.OPENAI -> "OpenAI" to "https://platform.openai.com/api-keys"
@@ -149,14 +164,12 @@ private fun SetupCard(s: AppState) {
             listOf(ProviderKind.GEMINI to "Google", ProviderKind.ANTHROPIC to "Claude", ProviderKind.OPENAI to "OpenAI", ProviderKind.LOCAL_PHONE to "On phone").forEach { (k, n) -> FilterChip(kind == k, { kind = k; msg = "" }, label = { Text(n) }) }
         }
         Text(kind.info, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (kind.needsKey) {
+        if (kind == ProviderKind.LOCAL_PHONE) LocalModelCard(s)
+        else {
             OutlinedButton(onClick = { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))) }) { Icon(Icons.AutoMirrored.Filled.OpenInNew, null); Spacer(Modifier.width(8.dp)); Text("Get a key — $label") }
             OutlinedTextField(key, { key = it }, label = { Text("Paste key here") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        } else {
-            OutlinedTextField(localUrl, { localUrl = it }, label = { Text("Server address") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(localModel, { localModel = it }, label = { Text("Model name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            Button(onClick = { busy = true; msg = "Checking…"; s.quickConnect(kind, key) { m, _ -> msg = m; busy = false } }, enabled = key.length > 10 && !busy, modifier = Modifier.fillMaxWidth()) { Text("Connect") }
         }
-        Button(onClick = { busy = true; msg = "Checking…"; s.quickConnect(kind, key, localUrl, if (kind.needsKey) kind.defaultModel else localModel) { m, _ -> msg = m; busy = false } }, enabled = (!kind.needsKey || key.length > 10) && !busy, modifier = Modifier.fillMaxWidth()) { Text("Connect") }
         if (msg.isNotBlank()) Text(msg, color = if (msg.startsWith("Connected")) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
         Text("More providers (OpenRouter, DeepSeek, Mistral, Groq, …): More → Accounts. Keys are stored encrypted on this phone.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }

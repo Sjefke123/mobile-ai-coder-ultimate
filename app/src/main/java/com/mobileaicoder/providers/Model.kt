@@ -63,10 +63,7 @@ val ProviderKind.info: String get() = when (this) {
     ProviderKind.GROQ -> "Groq — extremely fast, has a free tier.\nHow: console.groq.com/keys → Create API key."
     ProviderKind.TOGETHER -> "Together AI — many open-source models.\nHow: api.together.ai → Settings → API keys."
     ProviderKind.XAI -> "xAI Grok models.\nHow: console.x.ai → API keys → Create."
-    ProviderKind.LOCAL_PHONE -> "Runs an AI model ON this phone — works offline after the download, free, private. Slower and weaker than cloud models, and needs about 4 GB free RAM for a small model.\n" +
-        "How (about 10 minutes):\n1. Install Termux (from F-Droid).\n2. In Termux run: pkg install llama-cpp  (or: pkg install ollama)\n" +
-        "3. Download a small GGUF model, e.g. Qwen2.5-Coder 1.5B Q4, into Termux (huggingface.co).\n4. Start the server: llama-server -m model.gguf --port 8080   (Ollama: ollama serve, use URL http://127.0.0.1:11434/v1 and your model name)\n" +
-        "5. Keep Termux running, come back here and tap Connect. This app talks to it on 127.0.0.1."
+    ProviderKind.LOCAL_PHONE -> "An AI model that runs inside this app, on your phone — no other app needed. One tap downloads a model (about 0.4–2 GB, use Wi-Fi); after that it works offline, free and private.\nIt is slower and less capable than cloud models, uses battery and RAM, and the phone may get warm. Best for small edits; use a cloud key for big projects.\nAdvanced: to use your own server (Termux, Ollama) pick Ollama or Custom instead."
     ProviderKind.OLLAMA -> "A model running on another computer in your home Wi-Fi.\nHow: install Ollama there, start it with OLLAMA_HOST=0.0.0.0, and put that computer's IP address in the Base URL."
     ProviderKind.LMSTUDIO -> "A model running in LM Studio on another computer in your Wi-Fi.\nHow: in LM Studio start the Local Server with 'Serve on local network', and put the computer's IP address in the Base URL."
     ProviderKind.CUSTOM_OPENAI -> "Any server that speaks the OpenAI API (vLLM, LiteLLM, your own).\nHow: enter its base URL (ending in /v1), model name and key."

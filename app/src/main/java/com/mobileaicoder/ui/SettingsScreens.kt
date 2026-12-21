@@ -59,6 +59,7 @@ fun AccountsScreen(s: AppState) {
             }
         }
         item { Text(kind.info, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        if (kind == ProviderKind.LOCAL_PHONE) { item { LocalModelCard(s) }; return@LazyColumn }
         item { OutlinedTextField(label, { label = it }, label = { Text("Name (e.g. Work Claude)") }, singleLine = true, modifier = Modifier.fillMaxWidth()) }
         item { OutlinedTextField(url, { url = it }, label = { Text("Base URL") }, singleLine = true, modifier = Modifier.fillMaxWidth()) }
         item { OutlinedTextField(model, { model = it }, label = { Text("Model") }, singleLine = true, modifier = Modifier.fillMaxWidth()) }

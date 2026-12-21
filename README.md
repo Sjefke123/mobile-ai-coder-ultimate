@@ -5,8 +5,10 @@
 An Android app that runs a tool-using AI coding agent directly on your phone — no computer needed.
 Kotlin + Jetpack Compose, warm Claude-style design (terracotta accent, light and dark).
 
-**Download (Android):** [mobile-ai-coder-v0.4.0.apk](https://github.com/Sjefke123/mobile-ai-coder-ultimate/raw/main/releases/mobile-ai-coder-v0.4.0.apk) — open it on your phone and allow "install unknown apps". (Debug-signed build.)
+**Download (Android):** [mobile-ai-coder-v0.5.0.apk](https://github.com/Sjefke123/mobile-ai-coder-ultimate/raw/main/releases/mobile-ai-coder-v0.5.0.apk) — open it on your phone and allow "install unknown apps". (Debug-signed build.)
 
+> **v0.5.0 — AI on your phone in one tap:** the app bundles llama.cpp (`libllamaserver.so`, arm64, CPU). Chat → *On phone* → *Install on-phone AI* downloads a Qwen2.5-Coder model sized to your RAM (0.5B / 1.5B / 3B), starts it and connects it — no Termux needed. **Not yet tested on a real phone** (the sandbox has no ARM device and no access to Hugging Face): the build, packaging, download/resume logic and process handling are unit-tested, but expect to report first-run issues. Needs a phone with ARMv8.2 dot-product (most phones since ~2018); CPU only.
+>
 > **v0.4.0 — in-app updates:** More → About → *Check for updates* (also checks at start). Updating needs v0.4.0 installed once by hand; later versions install over it. Signed with the fixed public debug key in `app/debug.keystore` (replace it with your own before any public release).
 >
 > **v0.3.0 — simplified.** First launch: pick Google / Claude / OpenAI / On-phone, paste one key, start chatting. Three tabs (Chat, Files, More); a project is created automatically; file edits are auto-approved by default (Undo available), while deletes, commands, git, ADB and MCP still ask. Every provider shows plain-language setup help.
@@ -32,7 +34,7 @@ Kotlin + Jetpack Compose, warm Claude-style design (terracotta accent, light and
 
 ## Limits (not built / not possible without more)
 
-* **On-device models:** the app does not embed llama.cpp itself. Instead choose *On this phone* and run a local server in Termux (`llama-server` or Ollama); the in-app help explains the steps. Built-in model download/management is not built.
+* **On-device models:** built in (see v0.5.0 above) but CPU-only, one model family (Qwen2.5-Coder), small models are much weaker at using tools than cloud models, and generation is slow and warm. No GPU/Vulkan, no model browser/import yet. Rebuild the native binary with `native/build-llama-server.sh`.
 * **"Sign in with Google":** not possible without a Google Cloud OAuth client owned by the app publisher. The simplest real route is a free Gemini key from aistudio.google.com/apikey (sign in with your Google account there).
 * **Google / OpenAI / Claude OAuth logins:** not built — they need client IDs registered to the app owner. Claude/ChatGPT *subscription* logins are intentionally not used; official API keys only.
 * **Linux userland (Python, Node, Gradle, Rust… on the phone):** not built. The terminal only has what Android's own shell offers, so the app cannot build Android projects on the phone itself.

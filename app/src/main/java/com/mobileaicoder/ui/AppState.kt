@@ -12,6 +12,10 @@ import com.mobileaicoder.adb.AdbClient
 import com.mobileaicoder.adb.AdbTool
 import com.mobileaicoder.agent.*
 import com.mobileaicoder.git.GitManager
+import com.mobileaicoder.local.LocalModelSpec
+import com.mobileaicoder.local.LocalModels
+import com.mobileaicoder.local.LocalServer
+import com.mobileaicoder.local.ModelDownloader
 import com.mobileaicoder.mcp.McpClient
 import com.mobileaicoder.mcp.McpServer
 import com.mobileaicoder.providers.*
@@ -63,6 +67,20 @@ class AppState(app: Application) : AndroidViewModel(app) {
     var updateStatus by mutableStateOf("")
     var updateProgress by mutableStateOf(-1)
     private var updateFile: File? = null
+    // ---- on-device model ----
+    private val modelsDir = File(base, "models").also { it.mkdirs() }
+    private val localServer = LocalServer(File(app.applicationInfo.nativeLibraryDir, "libllamaserver.so"))
+    var localStatus by mutableStateOf("")
+    var localProgress by mutableStateOf(-1)
+    var localBusy by mutableStateOf(false)
+    val localSupported: Boolean get() = localServer.available
+    fun localSpec(): LocalModelSpec {
+        val mi = android.app.ActivityManager.MemoryInfo()
+        (getApplication<Application>().getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager).getMemoryInfo(mi)
+        return LocalModels.recommended(mi.totalMem)
+    }
+    private fun installedLocalModel(): File? = LocalModels.all.map { File(modelsDir, it.fileName) }.firstOrNull { LocalModels.looksLikeGguf(it) }
+    val localInstalled: Boolean get() = installedLocalModel() != null
     var fsVersion by mutableStateOf(0)   // bumped whenever files change so lists refresh
 
     private val history = mutableListOf<Msg>()
@@ -168,6 +186,47 @@ class AppState(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** One tap: download the recommended model (resumable), start it, and add the account. */
+    fun installLocalModel() {
+        if (localBusy) return
+        if (!localSupported) { localStatus = "On-device AI needs a 64-bit ARM phone; this device is not supported."; return }
+        localBusy = true
+        viewModelScope.launch {
+            try {
+                val spec = localSpec()
+                var file = installedLocalModel() ?: File(modelsDir, spec.fileName)
+                if (!LocalModels.looksLikeGguf(file)) {
+                    localStatus = "Downloading ${spec.label} (~${spec.sizeMb} MB). Keep the app open; use Wi-Fi."
+                    withContext(Dispatchers.IO) { ModelDownloader().download(LocalModels.resolveUrl(spec), file) { d, t -> if (t > 0) localProgress = (d * 100 / t).toInt() } }
+                }
+                localProgress = -1; localStatus = "Starting the model… (the first start can take a minute)"
+                val err = withContext(Dispatchers.IO) { localServer.start(file, threads = 4); localServer.waitHealthy() }
+                if (err != null) { localStatus = err; return@launch }
+                if (accounts.none { it.kind == ProviderKind.LOCAL_PHONE }) addAccount(Account("", "On this phone", ProviderKind.LOCAL_PHONE, LocalModels.BASE_URL, "local", "", Tier.FAST))
+                activate(accounts.first { it.kind == ProviderKind.LOCAL_PHONE }.id)
+                localStatus = "Ready — the AI now runs on this phone."
+            } catch (e: Exception) { localProgress = -1; localStatus = "Failed: ${e.message?.take(160)}" }
+            finally { localBusy = false }
+        }
+    }
+
+    fun removeLocalModel() {
+        localServer.stop()
+        LocalModels.all.forEach { File(modelsDir, it.fileName).delete(); File(modelsDir, it.fileName + ".part").delete() }
+        accounts.filter { it.kind == ProviderKind.LOCAL_PHONE }.forEach { removeAccount(it.id) }
+        localStatus = "Model removed."
+    }
+
+    /** Android may have stopped the model while the app was in the background; bring it back before using it. */
+    private suspend fun ensureLocalRunning(): String? = withContext(Dispatchers.IO) {
+        if (localServer.isHealthy()) return@withContext null
+        val f = installedLocalModel() ?: return@withContext "The on-phone model is not installed. Open More → Accounts to install it."
+        chat += ChatLine(ChatLine.Kind.TOOL, "▸ starting the on-phone model…")
+        localServer.start(f, threads = 4); localServer.waitHealthy()
+    }
+
+    override fun onCleared() { localServer.stop(); super.onCleared() }
+
     // ---- in-app update ----
     fun currentVersion(): Pair<Int, String> {
         val app = getApplication<Application>()
@@ -267,6 +326,7 @@ class AppState(app: Application) : AndroidViewModel(app) {
         job = viewModelScope.launch {
             try {
                 val provider = FallbackProvider(order, { chat += ChatLine(ChatLine.Kind.TOOL, "↪ $it") })
+                if (order.first().kind == ProviderKind.LOCAL_PHONE) ensureLocalRunning()?.let { chat += ChatLine(ChatLine.Kind.ERROR, it); return@launch }
                 chat += ChatLine(ChatLine.Kind.TOOL, "▸ using ${order.first().label} · ${order.first().model}")
                 val extras = buildExtras(ws)
                 val sm = skills()
