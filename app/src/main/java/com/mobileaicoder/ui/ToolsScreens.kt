@@ -20,14 +20,14 @@ import androidx.compose.ui.unit.sp
 
 @Composable
 fun MoreScreen(s: AppState, goChat: () -> Unit) {
-    val names = listOf("Projects", "Accounts", "Git", "Terminal", "ADB", "Skills", "MCP", "Routing", "About")
+    val names = listOf("Projects", "Accounts", "AI roles", "Local AI", "Images", "Personas", "Web chats", "Git", "Terminal", "ADB", "Skills", "MCP", "Routing", "About")
     var t by remember { mutableIntStateOf(0) }
     Column(Modifier.fillMaxSize()) {
         ScrollableTabRow(t, edgePadding = 8.dp, containerColor = MaterialTheme.colorScheme.background, divider = {}) {
             names.forEachIndexed { i, n -> Tab(t == i, { t = i }, text = { Text(n) }) }
         }
         Box(Modifier.fillMaxSize()) {
-            when (t) { 0 -> ProjectsScreen(s, goChat); 1 -> AccountsScreen(s); 2 -> GitScreen(s); 3 -> TerminalScreen(s); 4 -> AdbScreen(s); 5 -> SkillsScreen(s); 6 -> McpScreen(s); 7 -> RoutingScreen(s); else -> AboutScreen(s) }
+            when (t) { 0 -> ProjectsScreen(s, goChat); 1 -> AccountsScreen(s); 2 -> RolesScreen(s); 3 -> LocalAiScreen(s); 4 -> ImagesScreen(s); 5 -> PersonasScreen(s); 6 -> WebChatsScreen(s); 7 -> GitScreen(s); 8 -> TerminalScreen(s); 9 -> AdbScreen(s); 10 -> SkillsScreen(s); 11 -> McpScreen(s); 12 -> RoutingScreen(s); else -> AboutScreen(s) }
         }
     }
 }
@@ -102,23 +102,38 @@ private fun TerminalScreen(s: AppState) {
 
 @Composable
 private fun AdbScreen(s: AppState) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
     var target by remember { mutableStateOf(s.adbTarget ?: "") }
     var cmd by remember { mutableStateOf("getprop ro.product.model") }
-    var out by remember { mutableStateOf("") }
+    LaunchedEffect(Unit) { s.refreshAdbStatus() }
     Column(Modifier.padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("ADB over TCP", style = MaterialTheme.typography.titleMedium)
-        Text("Talks the real ADB protocol to a device that listens on a TCP port (emulator, TV box, Raspberry Pi, a phone where `adb tcpip 5555` was enabled). " +
-            "On first connect the target shows an \"Allow debugging?\" prompt — tick Always allow. Android 11+ Wireless-debugging pairing, USB, install/push/pull are not supported.",
-            fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        OutlinedTextField(target, { target = it }, label = { Text("host:port (e.g. 192.168.1.20:5555)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { s.updateAdbTarget(target.let { if (':' in it) it else "$it:5555" }); s.runTerminal("adb shell getprop ro.product.model"); out = "Connecting… see Terminal tab for the result, or run a command below." }, enabled = target.isNotBlank()) { Text("Connect") }
-            OutlinedButton(onClick = { s.updateAdbTarget(null); out = "Disconnected" }) { Text("Disconnect") }
+        Text("ADB", style = MaterialTheme.typography.titleMedium)
+        Text("Run adb-level commands from the terminal (adb shell …) and let the agent use them (always with your approval). Pick how to connect:", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { com.mobileaicoder.adb.AdbMode.entries.forEach { m -> FilterChip(s.adbMode == m, { s.changeAdbMode(m) }, label = { Text(m.label, fontSize = 12.sp) }) } }
+        when (s.adbMode) {
+            com.mobileaicoder.adb.AdbMode.SHIZUKU -> {
+                Text("Shizuku gives this app adb rights on this same phone, no computer needed. Install the Shizuku app, start it once after each reboot (it can start itself using Wireless debugging), then allow it here.", fontSize = 13.sp)
+                Text(s.shizukuStatus, fontSize = 13.sp, color = MaterialTheme.colorScheme.primary)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { s.requestShizuku() }) { Text("Allow Shizuku") }
+                    OutlinedButton(onClick = { ctx.packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")?.let { ctx.startActivity(it) } ?: ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://shizuku.rikka.app/download/"))) }) { Text(if (s.shizukuInstalled()) "Open Shizuku" else "Get Shizuku") }
+                    TextButton(onClick = { s.refreshAdbStatus() }) { Text("Refresh") }
+                }
+            }
+            com.mobileaicoder.adb.AdbMode.ROOT -> {
+                Text("Uses su if this phone is rooted (a root prompt will appear).", fontSize = 13.sp)
+                Text(when (s.rootAvailable) { true -> "Root is available."; false -> "Root not available on this phone."; null -> "Checking…" }, fontSize = 13.sp, color = MaterialTheme.colorScheme.primary)
+            }
+            com.mobileaicoder.adb.AdbMode.TCP -> {
+                Text("Talks the ADB protocol to another device that listens on a TCP port (emulator, TV box, Raspberry Pi, a phone with `adb tcpip 5555`). The first time, accept the debugging prompt on that device.", fontSize = 13.sp)
+                OutlinedTextField(target, { target = it }, label = { Text("host:port (e.g. 192.168.1.20:5555)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Button(onClick = { s.updateAdbTarget(if (':' in target) target else "$target:5555") }, enabled = target.isNotBlank()) { Text("Save target") }
+            }
         }
-        Text(if (s.adbTarget != null) "Target: ${s.adbTarget} — the agent can now use adb_shell (with your approval)." else "No target set.", fontSize = 12.sp)
+        Text(if (s.adbReady()) "Ready: ${s.adbLabel()}" else "Not ready yet.", fontSize = 12.sp)
         OutlinedTextField(cmd, { cmd = it }, label = { Text("adb shell …") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        Button(onClick = { out = "Running…"; s.runTerminal("adb shell $cmd"); }, enabled = s.adbTarget != null && cmd.isNotBlank()) { Text("Run in terminal") }
-        if (out.isNotBlank()) Text(out, fontSize = 12.sp)
+        Button(onClick = { s.runTerminal("adb shell $cmd") }, enabled = s.adbReady() && cmd.isNotBlank()) { Text("Run") }
+        s.terminal.takeLast(8).forEach { Text(it, fontFamily = FontFamily.Monospace, fontSize = 12.sp) }
     }
 }
 

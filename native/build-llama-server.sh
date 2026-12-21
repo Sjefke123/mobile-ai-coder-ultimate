@@ -14,3 +14,7 @@ cmake -B "$SRC/build-android" -S "$SRC" -G Ninja \
   -DCMAKE_C_FLAGS="-march=armv8.2-a+dotprod" -DCMAKE_CXX_FLAGS="-march=armv8.2-a+dotprod"
 cmake --build "$SRC/build-android" --target llama-server -j"$(nproc)"
 $NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip -o "$(dirname "$0")/../app/src/main/jniLibs/arm64-v8a/libllamaserver.so" "$SRC/build-android/bin/llama-server"
+
+# Compatible build for phones without the dot-product extension (older ARMv8.0 CPUs):
+#   same cmake command with -march=armv8-a, output app/src/main/jniLibs/arm64-v8a/libllamaserver_base.so
+# A Vulkan (GPU) build needs shaderc/glslc sources from github and was not possible in the build sandbox: libllamaserver_vk.so is not shipped.

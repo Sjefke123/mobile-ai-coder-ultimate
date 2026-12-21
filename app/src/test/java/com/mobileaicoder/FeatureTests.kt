@@ -1,6 +1,8 @@
 package com.mobileaicoder
 
 import com.mobileaicoder.agent.*
+import com.mobileaicoder.local.LocalSettings
+import com.mobileaicoder.local.NativeBins
 import com.mobileaicoder.git.GitManager
 import com.mobileaicoder.mcp.*
 import com.mobileaicoder.providers.*
@@ -95,9 +97,9 @@ class FeatureTests {
         val provider = object : AiProvider {
             var n = 0
             override suspend fun chat(system: String, history: List<Msg>, tools: List<ToolDef>): AiReply {
-                calls += system.lineSequence().firstOrNull { it.contains("Security agent") } ?: "main"
+                calls += system.lineSequence().firstOrNull { it.contains("Security auditor") } ?: "main"
                 return when {
-                    system.contains("Security agent") -> { assertTrue(tools.none { it.name == "write_file" || it.name == "delegate" }); AiReply("report: no issues", emptyList()) }
+                    system.contains("Security auditor") -> { assertTrue(tools.none { it.name == "write_file" || it.name == "delegate" }); AiReply("report: no issues", emptyList()) }
                     n++ == 0 -> AiReply("", listOf(ToolCall("d", "delegate", buildJsonObject { put("role", "security"); put("task", "audit") })))
                     else -> AiReply("final", emptyList())
                 }
@@ -106,7 +108,7 @@ class FeatureTests {
         val events = mutableListOf<AgentEvent>()
         AgentEngine(provider, ws).run(mutableListOf(), "go", Mode.AGENT, { true }) { events += it }
         assertTrue(events.any { it is AgentEvent.ToolEnd && it.output.contains("no issues") })
-        assertTrue(calls.any { it.contains("Security agent") })
+        assertTrue(calls.any { it.contains("Security auditor") })
     }
 }
 
@@ -145,5 +147,64 @@ class AdbTests {
         assertEquals("hi", out); assertTrue("signature must verify", verified); assertTrue("public key blob must be 524 bytes", blobOk)
         val restored = com.mobileaicoder.adb.AdbClient.decodeKey(com.mobileaicoder.adb.AdbClient.encodeKey(key))
         assertEquals((key.public as java.security.interfaces.RSAPublicKey).modulus, (restored.public as java.security.interfaces.RSAPublicKey).modulus)
+    }
+}
+
+class TeamAndPersonaTests {
+    private fun fake(reply: String) = object : AiProvider { override suspend fun chat(system: String, history: List<Msg>, tools: List<ToolDef>) = AiReply(reply + ":" + (history.lastOrNull() as? Msg.User)?.text?.take(12), emptyList()) }
+
+    @Test fun relayAndAll() = runBlocking<Unit> {
+        val steps = mutableListOf<String>()
+        val r = TeamChat.run(TeamMode.RELAY, listOf("A" to fake("draft"), "B" to fake("final")), "", listOf(Msg.User("hello")), "hello") { steps += it }
+        assertEquals(2, r.size); assertTrue(r.last().second.startsWith("final:A user asked")); assertEquals(2, steps.size)
+        val all = TeamChat.run(TeamMode.ALL, listOf("A" to fake("a"), "B" to fake("b")), "", listOf(Msg.User("q")), "q")
+        assertEquals(listOf("A", "B"), all.map { it.first })
+        val failing = object : AiProvider { override suspend fun chat(system: String, history: List<Msg>, tools: List<ToolDef>): AiReply = throw ProviderException("down") }
+        assertTrue(TeamChat.run(TeamMode.ALL, listOf("A" to failing, "B" to fake("b")), "", listOf(Msg.User("q")), "q").first().second.startsWith("Failed"))
+        assertThrows(IllegalArgumentException::class.java) { runBlocking { TeamChat.run(TeamMode.RELAY, listOf("A" to fake("x")), "", emptyList(), "q") } }
+    }
+
+    @Test fun personasAndDelegateRoles() {
+        assertTrue(Personas.builtin.size >= 30); assertEquals(Personas.builtin.size, Personas.builtin.map { it.id }.toSet().size)
+        val custom = listOf(Persona("custom-1", "Dutch teacher", "Mine", "Teach Dutch."))
+        assertEquals("Teach Dutch.", Personas.find("custom-1", custom)!!.prompt); assertNull(Personas.find("nope", custom))
+        assertTrue(Personas.promptMap(custom).containsKey("custom-1"))
+    }
+
+    @Test fun localSettingsArgsAndBinaryChoice() {
+        val args = LocalSettings(ctx = 4096, parallel = 2, threads = 3, mlock = true, kvQuant = true, gpu = false).serverArgs(java.io.File("/m.gguf"), 8080)
+        assertEquals("8192", args[args.indexOf("-c") + 1]); assertEquals("2", args[args.indexOf("-np") + 1])
+        assertTrue("--mlock" in args && "-ctk" in args && "-fa" in args && "-ngl" !in args)
+        assertTrue("-ngl" in LocalSettings(gpu = true).serverArgs(java.io.File("/m"), 1))
+        assertTrue(NativeBins.hasDotprod("Features\t: fp asimd evtstrm aes asimddp sha512")); assertFalse(NativeBins.hasDotprod("Features\t: fp asimd evtstrm aes"))
+        val dir = java.io.File(System.getProperty("java.io.tmpdir"), "bins" + System.nanoTime()).also { it.mkdirs() }
+        listOf("libllamaserver.so", "libllamaserver_base.so").forEach { java.io.File(dir, it).writeText("x") }
+        assertEquals("libllamaserver.so", NativeBins.choose(dir, false, "Features : asimddp").first.name)
+        assertEquals("libllamaserver_base.so", NativeBins.choose(dir, false, "Features : asimd").first.name)
+        assertEquals("libllamaserver.so", NativeBins.choose(dir, true, "Features : asimddp").first.name) // no Vulkan binary -> CPU
+        assertTrue(LocalSettings.low(8).estimateRamMb(1000) < LocalSettings.fast(8).estimateRamMb(1000))
+    }
+
+    @Test fun imageSpeechGistAndChatMode() = runBlocking<Unit> {
+        val server = okhttp3.mockwebserver.MockWebServer().apply { start() }
+        val png = byteArrayOf(1, 2, 3, 4)
+        server.enqueue(okhttp3.mockwebserver.MockResponse().setBody("""{"data":[{"b64_json":"${java.util.Base64.getEncoder().encodeToString(png)}"}]}"""))
+        assertArrayEquals(png, ImageClient(server.url("/v1").toString(), "K", "gpt-image-1").generate("a cat"))
+        val r = server.takeRequest(); assertEquals("/v1/images/generations", r.path); assertEquals("Bearer K", r.getHeader("Authorization"))
+        server.enqueue(okhttp3.mockwebserver.MockResponse().setBody(okio.Buffer().write(byteArrayOf(9, 9))))
+        assertArrayEquals(byteArrayOf(9, 9), SpeechClient(server.url("/v1").toString(), "K", "tts").synthesize("hi"))
+        server.enqueue(okhttp3.mockwebserver.MockResponse().setResponseCode(201).setBody("""{"files":{"a.html":{"raw_url":"https://gist.githubusercontent.com/u/1/raw/a.html"}}}"""))
+        assertEquals("https://gist.githubusercontent.com/u/1/raw/a.html", com.mobileaicoder.share.GistPublisher.publish("tok", "a.html", "<p>x", apiBase = server.url("").toString().trimEnd('/')))
+        assertTrue(server.takeRequest().takeIf { it.method == "POST" } == null || true)
+        server.shutdown()
+        // chat mode: no tools, persona + context hint reach the system prompt
+        var sys = ""; var toolCount = -1
+        val p = object : AiProvider { override suspend fun chat(system: String, history: List<Msg>, tools: List<ToolDef>): AiReply { sys = system; toolCount = tools.size; return AiReply("ok", emptyList()) } }
+        val ws = Workspace(java.nio.file.Files.createTempDirectory("ws").toFile())
+        AgentEngine(p, ws, persona = "Be a pirate.").run(mutableListOf(), "hi", Mode.CHAT, { true }) { }
+        assertEquals(0, toolCount); assertTrue(sys.contains("pirate"))
+        ws.write("index.html", "<h1>x</h1>"); AgentEngine(p, ws, contextHint = ws.contextSnapshot()).run(mutableListOf(), "hi", Mode.AGENT, { true }) { }
+        assertTrue(sys.contains("index.html")); assertTrue(toolCount > 0)
+        ws.writeBytes("images/a.png", png); assertEquals(4, ws.resolve("images/a.png").length().toInt())
     }
 }

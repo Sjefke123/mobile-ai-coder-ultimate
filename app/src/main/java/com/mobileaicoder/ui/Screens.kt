@@ -1,8 +1,12 @@
 package com.mobileaicoder.ui
 
+import android.app.Activity
+import android.content.Intent
+import android.speech.RecognizerIntent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -12,20 +16,24 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.Undo
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mobileaicoder.agent.Mode
+import com.mobileaicoder.agent.Personas
 import com.mobileaicoder.providers.ProviderKind
+import com.mobileaicoder.providers.TeamMode
 import com.mobileaicoder.providers.info
 
 private enum class Tab(val label: String) { CHAT("Chat"), FILES("Files"), MORE("More") }
@@ -70,13 +78,19 @@ fun AppRoot(s: AppState) {
             dismissButton = { TextButton(onClick = { s.updateDismissed = true }) { Text("Later") } },
         )
     }
-    s.approval?.let { a ->
+    s.pendingApproval()?.let { (sess, a) ->
         AlertDialog(
-            onDismissRequest = { s.answer(false) },
+            onDismissRequest = { s.answer(sess, false) },
             title = { Text("Allow this action?") },
-            text = { Text(a.description, fontFamily = FontFamily.Monospace, fontSize = 13.sp, modifier = Modifier.verticalScroll(rememberScrollState())) },
-            confirmButton = { Button(onClick = { s.answer(true) }) { Text("Allow") } },
-            dismissButton = { OutlinedButton(onClick = { s.answer(false) }) { Text("Deny") } },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text(sess.title, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(6.dp))
+                    Text(a.description, fontFamily = FontFamily.Monospace, fontSize = 13.sp)
+                }
+            },
+            confirmButton = { Button(onClick = { s.answer(sess, true) }) { Text("Allow") } },
+            dismissButton = { OutlinedButton(onClick = { s.answer(sess, false) }) { Text("Deny") } },
         )
     }
 }
@@ -99,6 +113,7 @@ fun ProjectsScreen(s: AppState, openAgent: () -> Unit) {
     }
     LazyColumn(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item { Text("Projects", style = MaterialTheme.typography.headlineSmall) }
+        item { Text("Everything the AI makes is also copied automatically to Documents/MobileAICoder on your phone (pictures: Pictures/MobileAICoder).", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(name, { name = it }, label = { Text("New project name") }, singleLine = true, modifier = Modifier.weight(1f))
@@ -114,13 +129,13 @@ fun ProjectsScreen(s: AppState, openAgent: () -> Unit) {
             }
         }
         item { OutlinedButton(onClick = { importLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) }) { Icon(Icons.Default.FileOpen, null); Spacer(Modifier.width(6.dp)); Text("Import ZIP as project") } }
-        if (s.projects.isEmpty()) item { Text("No projects yet.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
         items(s.projects) { p ->
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
-                Row(Modifier.fillMaxWidth().padding(start = 14.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().padding(start = 14.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(p, style = MaterialTheme.typography.titleMedium, color = if (s.currentProject == p) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
                     TextButton(onClick = { s.openProject(p); openAgent() }) { Text("Open") }
-                    IconButton(onClick = { exporting = p; exportLauncher.launch("$p.zip") }) { Icon(Icons.Default.IosShare, "Export ZIP") }
+                    IconButton(onClick = { s.zipAndShare(p) }) { Icon(Icons.Default.Share, "Share ZIP") }
+                    IconButton(onClick = { exporting = p; exportLauncher.launch("$p.zip") }) { Icon(Icons.Default.IosShare, "Export ZIP to a folder you choose") }
                     IconButton(onClick = { s.deleteProject(p) }) { Icon(Icons.Default.Delete, "Delete project") }
                 }
             }
@@ -136,10 +151,10 @@ fun LocalModelCard(s: AppState) {
         else {
             if (!s.localInstalled || s.localBusy) Text("Recommended for your phone: ${spec.label} (~${spec.sizeMb} MB)", style = MaterialTheme.typography.titleSmall)
             if (s.localProgress >= 0) LinearProgressIndicator(progress = { s.localProgress / 100f }, modifier = Modifier.fillMaxWidth())
-            Button(onClick = { s.installLocalModel() }, enabled = !s.localBusy, modifier = Modifier.fillMaxWidth()) {
+            Button(onClick = { if (s.localInstalled) s.startLocal(s.localFiles.first()) else s.installLocalModel() }, enabled = !s.localBusy, modifier = Modifier.fillMaxWidth()) {
                 Text(if (s.localInstalled) "Start on-phone AI" else "Install on-phone AI (1 tap)")
             }
-            if (s.localInstalled && !s.localBusy) OutlinedButton(onClick = { s.removeLocalModel() }) { Text("Remove model from this phone") }
+            Text("More models, speed and memory options: More → Local AI.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if (s.localStatus.isNotBlank()) Text(s.localStatus, fontSize = 13.sp, color = if (s.localStatus.startsWith("Failed") || s.localStatus.contains("could not")) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
     }
@@ -166,7 +181,7 @@ private fun SetupCard(s: AppState) {
         Text(kind.info, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (kind == ProviderKind.LOCAL_PHONE) LocalModelCard(s)
         else {
-            OutlinedButton(onClick = { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))) }) { Icon(Icons.AutoMirrored.Filled.OpenInNew, null); Spacer(Modifier.width(8.dp)); Text("Get a key — $label") }
+            OutlinedButton(onClick = { ctx.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))) }) { Icon(Icons.AutoMirrored.Filled.OpenInNew, null); Spacer(Modifier.width(8.dp)); Text("Get a key — $label") }
             OutlinedTextField(key, { key = it }, label = { Text("Paste key here") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             Button(onClick = { busy = true; msg = "Checking…"; s.quickConnect(kind, key) { m, _ -> msg = m; busy = false } }, enabled = key.length > 10 && !busy, modifier = Modifier.fillMaxWidth()) { Text("Connect") }
         }
@@ -176,45 +191,101 @@ private fun SetupCard(s: AppState) {
 }
 
 @Composable
+private fun FileCard(s: AppState, sess: Session, rel: String, onLink: (String) -> Unit) {
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Default.Description, null, tint = MaterialTheme.colorScheme.primary); Spacer(Modifier.width(8.dp)); Text(rel, fontFamily = FontFamily.Monospace, fontSize = 13.sp) }
+            Row {
+                TextButton(onClick = { s.share(sess, rel) }) { Text("Share") }
+                TextButton(onClick = { s.saveToPhone(sess, rel) }) { Text("Save") }
+                TextButton(onClick = { onLink(rel) }) { Text("Link") }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
 private fun AgentScreen(s: AppState) {
     if (s.accounts.isEmpty()) { SetupCard(s); return }
+    val sess = s.current
     var input by remember { mutableStateOf("") }
-    var projMenu by remember { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
+    var personaMenu by remember { mutableStateOf(false) }
+    var showActivity by remember { mutableStateOf(false) }
+    var linkFor by remember { mutableStateOf<String?>(null) }
+    var linkResult by remember { mutableStateOf<String?>(null) }
+    val clip = LocalClipboardManager.current
     val list = rememberLazyListState()
-    LaunchedEffect(s.chat.size) { if (s.chat.isNotEmpty()) list.animateScrollToItem(s.chat.size - 1) }
+    val lineCount = sess?.lines?.size ?: 0
+    LaunchedEffect(lineCount, sess?.key) { if (lineCount > 0) list.animateScrollToItem(lineCount - 1) }
+    val mic = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        if (r.resultCode == Activity.RESULT_OK) r.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let { input = (input + " " + it).trim() }
+    }
+    val others = s.sessionList.count { it.running && it != sess }
+
     Column(Modifier.fillMaxSize().imePadding()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FilterChip(sess?.kind == Session.Kind.CODE, { s.projects.firstOrNull { it == s.currentProject }?.let { s.openProject(it) } ?: s.projects.firstOrNull()?.let { s.openProject(it) } }, label = { Text("Code") })
+            FilterChip(sess?.kind == Session.Kind.CHAT, { if (s.chats.isEmpty()) s.createChat() else s.openChat(s.chats.first()) }, label = { Text("Chats") })
             Box(Modifier.weight(1f)) {
-                TextButton(onClick = { projMenu = true }) { Text(s.currentProject ?: "Project", style = MaterialTheme.typography.titleMedium); Icon(Icons.Default.ArrowDropDown, null) }
-                DropdownMenu(projMenu, { projMenu = false }) {
-                    s.projects.forEach { p -> DropdownMenuItem(text = { Text(p) }, onClick = { s.openProject(p); projMenu = false }) }
-                    DropdownMenuItem(text = { Text("+ New project") }, onClick = { projMenu = false; s.createProject("project-${s.projects.size + 1}") })
+                TextButton(onClick = { menu = true }) { Text(sess?.let { if (it.kind == Session.Kind.CODE) it.name else it.title } ?: "Select", maxLines = 1, style = MaterialTheme.typography.titleSmall); Icon(Icons.Default.ArrowDropDown, null) }
+                DropdownMenu(menu, { menu = false }) {
+                    if (sess?.kind == Session.Kind.CHAT) {
+                        DropdownMenuItem(text = { Text("+ New chat") }, onClick = { menu = false; s.createChat() })
+                        s.chats.forEach { c -> DropdownMenuItem(text = { Text(s.chatTitle(c)) }, onClick = { menu = false; s.openChat(c) }, trailingIcon = { IconButton(onClick = { menu = false; s.deleteChat(c) }) { Icon(Icons.Default.Delete, "Delete chat") } }) }
+                    } else {
+                        s.projects.forEach { p -> DropdownMenuItem(text = { Text(p) }, onClick = { menu = false; s.openProject(p) }) }
+                        DropdownMenuItem(text = { Text("+ New project") }, onClick = { menu = false; s.createProject("project-${s.projects.size + 1}") })
+                    }
                 }
             }
-            FilterChip(selected = s.mode == Mode.PLAN, onClick = { s.mode = if (s.mode == Mode.PLAN) Mode.AGENT else Mode.PLAN }, label = { Text(if (s.mode == Mode.PLAN) "Plan only" else "Build") })
-            IconButton(onClick = { s.undo() }) { Icon(Icons.AutoMirrored.Filled.Undo, "Undo last file change") }
-            IconButton(onClick = { s.newSession() }) { Icon(Icons.Default.AddComment, "New chat") }
+            if (sess != null) IconButton(onClick = { if (sess.kind == Session.Kind.CHAT) s.createChat() else s.newSession(sess) }) { Icon(Icons.Default.AddComment, "New chat") }
+            if (sess?.kind == Session.Kind.CODE) IconButton(onClick = { s.undo() }) { Icon(Icons.AutoMirrored.Filled.Undo, "Undo last file change") }
         }
-        if (s.chat.isEmpty()) {
-            Column(Modifier.weight(1f).padding(24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("What do you want to make?", style = MaterialTheme.typography.headlineSmall)
-                listOf("Make me a simple website about my hobby", "Make a to-do list app I can open in the browser", "Explain what is in this project").forEach { sug ->
-                    OutlinedButton(onClick = { s.send(sug) }, modifier = Modifier.fillMaxWidth()) { Text(sug) }
+        if (sess != null) Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Box {
+                AssistChip(onClick = { personaMenu = true }, label = { Text(Personas.find(sess.persona, s.customPersonas.toList())?.label ?: "Persona: default", maxLines = 1) }, leadingIcon = { Icon(Icons.Default.Person, null, Modifier.size(18.dp)) })
+                DropdownMenu(personaMenu, { personaMenu = false }) {
+                    DropdownMenuItem(text = { Text("Default") }, onClick = { sess.persona = null; personaMenu = false })
+                    Personas.all(s.customPersonas.toList()).groupBy { it.group }.forEach { (g, ps) ->
+                        Text(g, fontSize = 11.sp, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(start = 12.dp, top = 6.dp))
+                        ps.forEach { p -> DropdownMenuItem(text = { Text(p.label) }, onClick = { sess.persona = p.id; personaMenu = false }) }
+                    }
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
+            }
+            if (sess.kind == Session.Kind.CHAT) FilterChip(selected = s.teamMode != TeamMode.OFF && s.team.size >= 2, onClick = { s.cycleTeamMode() }, label = { Text("Team: ${s.teamMode.label}", maxLines = 1) })
+            if (sess.kind == Session.Kind.CODE) FilterChip(selected = sess.mode == Mode.PLAN, onClick = { sess.mode = if (sess.mode == Mode.PLAN) Mode.AGENT else Mode.PLAN }, label = { Text(if (sess.mode == Mode.PLAN) "Plan only" else "Build") })
+            IconToggleButton(checked = s.speakAnswers, onCheckedChange = { s.changeSpeak(it) }) { Icon(if (s.speakAnswers) Icons.Default.VolumeUp else Icons.Default.VolumeOff, "Read answers aloud") }
+            Spacer(Modifier.weight(1f))
+            if (others > 0) Text("$others more working", fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
+        }
+        if (sess?.running == true) Row(Modifier.fillMaxWidth().clickable { showActivity = true }.padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp); Spacer(Modifier.width(8.dp))
+            Text(sess.action.ifBlank { "Working…" }, fontSize = 13.sp, color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f), maxLines = 1)
+            Text("details", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        } else if (sess != null && sess.activity.isNotEmpty()) TextButton(onClick = { showActivity = true }, modifier = Modifier.padding(horizontal = 4.dp)) { Text("Activity log", fontSize = 12.sp) }
+
+        if (sess == null || sess.lines.isEmpty()) {
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(if (sess?.kind == Session.Kind.CHAT) "What do you want to talk about?" else "What do you want to make?", style = MaterialTheme.typography.headlineSmall)
+                val ideas = if (sess?.kind == Session.Kind.CHAT) listOf("Explain how the internet works in simple words", "Help me write a friendly message", "Give me 5 ideas for a weekend project")
+                    else listOf("Make me a simple website about my hobby", "Make a to-do list app I can open in the browser", "Explain what is in this project")
+                ideas.forEach { sug -> OutlinedButton(onClick = { sess?.let { s.send(it, sug) } }, modifier = Modifier.fillMaxWidth()) { Text(sug) } }
+                if (sess?.kind == Session.Kind.CODE) Row(verticalAlignment = Alignment.CenterVertically) {
                     Switch(s.autoEdit, { s.changeAutoEdit(it) }); Spacer(Modifier.width(8.dp))
                     Text("Let the AI edit files without asking (you can always Undo)", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-        }
-        else LazyColumn(Modifier.weight(1f).padding(horizontal = 12.dp), state = list, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(s.chat) { l ->
+        } else LazyColumn(Modifier.weight(1f).padding(horizontal = 12.dp), state = list, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(sess.lines.toList()) { l ->
+                if (l.kind == ChatLine.Kind.FILE) { FileCard(s, sess, l.text) { linkFor = it }; return@items }
                 val cs = MaterialTheme.colorScheme
                 val (bg, fg) = when (l.kind) {
                     ChatLine.Kind.USER -> cs.secondaryContainer to cs.onSurface
                     ChatLine.Kind.AI -> cs.surfaceVariant to cs.onSurface
                     ChatLine.Kind.TOOL -> cs.surfaceContainer to cs.onSurfaceVariant
-                    ChatLine.Kind.ERROR -> cs.surfaceContainer to cs.error
+                    else -> cs.surfaceContainer to cs.error
                 }
                 SelectionContainer {
                     Text(l.text, color = fg, fontSize = if (l.kind == ChatLine.Kind.TOOL) 12.sp else 15.sp,
@@ -224,10 +295,33 @@ private fun AgentScreen(s: AppState) {
             }
         }
         Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(input, { input = it }, placeholder = { Text("Describe what to build or fix…") }, modifier = Modifier.weight(1f), maxLines = 5, shape = RoundedCornerShape(20.dp))
+            IconButton(onClick = { mic.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)) }) { Icon(Icons.Default.Mic, "Speak") }
+            OutlinedTextField(input, { input = it }, placeholder = { Text(if (sess?.kind == Session.Kind.CHAT) "Message…" else "Describe what to build or fix…") }, modifier = Modifier.weight(1f), maxLines = 5, shape = RoundedCornerShape(20.dp))
             Spacer(Modifier.width(8.dp))
-            if (s.running) FilledIconButton(onClick = { s.stop() }) { Icon(Icons.Default.Stop, "Stop") }
-            else FilledIconButton(onClick = { s.send(input); input = "" }, enabled = input.isNotBlank()) { Icon(Icons.AutoMirrored.Filled.Send, "Send") }
+            if (sess?.running == true) FilledIconButton(onClick = { s.stop(sess) }) { Icon(Icons.Default.Stop, "Stop") }
+            else FilledIconButton(onClick = { sess?.let { s.send(it, input); input = "" } }, enabled = input.isNotBlank() && sess != null) { Icon(Icons.AutoMirrored.Filled.Send, "Send") }
         }
+    }
+
+    if (showActivity && sess != null) AlertDialog(
+        onDismissRequest = { showActivity = false }, title = { Text("What the AI is doing") },
+        text = { LazyColumn(Modifier.heightIn(max = 380.dp)) { items(sess.activity.toList().asReversed()) { Text(it, fontFamily = FontFamily.Monospace, fontSize = 12.sp, modifier = Modifier.padding(vertical = 2.dp)) } } },
+        confirmButton = { TextButton(onClick = { showActivity = false }) { Text("Close") } },
+    )
+    linkFor?.let { rel ->
+        AlertDialog(
+            onDismissRequest = { linkFor = null; linkResult = null }, title = { Text("Get a direct link") },
+            text = {
+                Column {
+                    if (linkResult == null) Text("This uploads $rel as a secret GitHub gist. Anyone who has the link can open it. Continue?")
+                    else SelectionContainer { Text(linkResult!!, fontSize = 13.sp) }
+                }
+            },
+            confirmButton = {
+                if (linkResult == null) Button(onClick = { sess?.let { se -> s.publishLink(se, rel) { url, err -> linkResult = url ?: err ?: "Failed" ; if (url != null) clip.setText(AnnotatedString(url)) } }; linkResult = "Uploading…" }) { Text("Upload") }
+                else if (linkResult!!.startsWith("http")) TextButton(onClick = { linkFor = null; linkResult = null }) { Text("Link copied — done") } else TextButton(onClick = { linkFor = null; linkResult = null }) { Text("Close") }
+            },
+            dismissButton = { if (linkResult == null) TextButton(onClick = { linkFor = null }) { Text("Cancel") } },
+        )
     }
 }

@@ -110,7 +110,7 @@ fun AboutScreen(s: AppState) {
                 Text("Updates come from this project's GitHub page; the download is checked with a checksum before installing.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        Text("Works: API-key accounts (Claude, OpenAI, Gemini, OpenRouter, DeepSeek, Mistral, Groq, Together, xAI, local servers) with auto-routing and fallback; coding agent with approvals, plan mode, undo and resumable chats; specialist agents; Git; editor with preview; skills; remote MCP; ADB over TCP; terminal; ZIP import/export.")
-        Text("Not available: models built into the app (use a local server such as Termux), Google/OpenAI/Claude OAuth logins, Linux userland (Python/Node/Gradle on the phone), LSP, Wi-Fi-pairing ADB, local stdio MCP servers.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Works: several chats and projects at the same time, also in the background; separate AIs for code, chat, pictures and voice; 30+ personas plus your own; on-device AI with model library and speed/RAM settings; live activity view; files saved automatically to Documents/MobileAICoder; share, save or get a link for anything the AI makes; ADB via Shizuku, root or network; Git; editor with preview; skills; remote MCP; terminal; ZIP import/export.")
+        Text("Not available: GPU for the on-device AI (not in this build), Google/OpenAI/Claude OAuth logins, Linux userland (Python/Node/Gradle on the phone), LSP, ADB Wi-Fi pairing without Shizuku, local stdio MCP servers.", color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

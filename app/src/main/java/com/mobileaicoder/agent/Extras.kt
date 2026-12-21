@@ -68,27 +68,16 @@ class McpToolAdapter(private val client: McpClient, private val server: McpServe
     override suspend fun run(args: JsonObject) = withContext(Dispatchers.IO) { client.callTool(tool.name, args) }
 }
 
-/** Specialist advisers. They work read-only on the shared project and report back, so they can never overwrite each other's files. */
-object Roles {
-    val prompts = mapOf(
-        "architect" to "You are the Architect agent. Analyse the project and propose structure, modules and a stepwise plan.",
-        "debugger" to "You are the Debugger agent. Find the root cause of the problem by reading code; explain it and the minimal fix.",
-        "tester" to "You are the Tester agent. Identify missing tests and edge cases and write out concrete test cases.",
-        "security" to "You are the Security agent. Audit for vulnerabilities, secrets, unsafe input handling and risky dependencies.",
-        "reviewer" to "You are the Code Review agent. Review for correctness, readability and maintainability; list concrete issues.",
-        "performance" to "You are the Performance agent. Find hot spots and wasteful patterns and suggest measurable improvements.",
-        "docs" to "You are the Documentation agent. Draft the documentation (README sections, comments) the project needs.",
-        "ui" to "You are the UI Designer agent. Critique and propose UI/UX improvements with concrete layouts.",
-    )
-}
+/** Specialist advisers (see [Personas]). They work read-only on the shared project and report back, so they can never overwrite each other's files. */
+object Roles { val prompts: Map<String, String> = Personas.promptMap(emptyList()) }
 
-class DelegateTool(private val provider: AiProvider, private val ws: Workspace, private val extras: List<ExtraTool>) : ExtraTool {
-    override val def = ToolDef("delegate", "Ask a specialist agent (${Roles.prompts.keys.joinToString()}) to analyse something read-only and report. You apply any changes yourself.",
-        obj("role" to "One of: ${Roles.prompts.keys.joinToString()}", "task" to "What the specialist should analyse"))
+class DelegateTool(private val provider: AiProvider, private val ws: Workspace, private val extras: List<ExtraTool>, private val roles: Map<String, String> = Roles.prompts) : ExtraTool {
+    override val def = ToolDef("delegate", "Ask a specialist (${roles.keys.joinToString()}) to analyse something read-only and report. You apply any changes yourself.",
+        obj("role" to "One of: ${roles.keys.joinToString()}", "task" to "What the specialist should analyse"))
     override val modifies = false
     override fun describe(args: JsonObject) = "delegate to ${args["role"]}"
     override suspend fun run(args: JsonObject): String {
-        val role = Roles.prompts[args.str("role")] ?: return "Unknown role. Available: ${Roles.prompts.keys.joinToString()}"
+        val role = roles[args.str("role")] ?: return "Unknown role. Available: ${roles.keys.joinToString()}"
         val said = mutableListOf<String>()
         AgentEngine(provider, ws, extras.filter { !it.modifies }, rolePrompt = role, maxSteps = 12, allowDelegate = false)
             .run(mutableListOf(), args.str("task"), Mode.PLAN, approve = { false }) { e ->
@@ -96,5 +85,17 @@ class DelegateTool(private val provider: AiProvider, private val ws: Workspace, 
                 if (e is AgentEvent.Failed) said += "[specialist failed: ${e.message}]"
             }
         return said.lastOrNull() ?: "(no report)"
+    }
+}
+
+/** Lets the agent create pictures with the user's Photo AI and store them in the project (costs money on paid APIs, so it asks first). */
+class GenerateImageTool(private val ws: Workspace, private val generate: suspend (String) -> ByteArray) : ExtraTool {
+    override val def = ToolDef("generate_image", "Generate an image from a text prompt and save it in the project (e.g. images/logo.png).", obj("prompt" to "What the image should show", "path" to "Relative file path ending in .png"))
+    override val modifies = true
+    override fun describe(args: JsonObject) = "Generate image → ${args["path"]?.jsonPrimitive?.contentOrNull}\n${args["prompt"]?.jsonPrimitive?.contentOrNull?.take(200)}"
+    override suspend fun run(args: JsonObject): String {
+        val bytes = generate(args.str("prompt"))
+        withContext(Dispatchers.IO) { ws.writeBytes(args.str("path"), bytes) }
+        return "Saved image to ${args.str("path")} (${bytes.size / 1024} KB)"
     }
 }

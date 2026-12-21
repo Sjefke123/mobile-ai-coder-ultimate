@@ -1,0 +1,37 @@
+# Mobile AI Coder — specification and status
+
+Original master prompt (condensed): a complete AI development environment for Android — universal AI providers (API key, official auth only),
+local models, an autonomous coding agent with tool execution and per-action approval, multi-agent specialists, modes (chat/code/agent/plan/debug/research/review),
+terminal, project builder, skills, MCP, plugins, editor, file manager, live preview, Git/GitHub, smart model router, project memory, account dashboard,
+security (Keystore, approvals, undo, backups), premium UI, Android optimisation, organised storage, in-app install/update, modular architecture.
+No mock-ups, no dead buttons; limitations are documented instead of hidden.
+
+## Additions requested later (all in this version unless marked)
+
+| Request | Status |
+|---|---|
+| Simple: one-minute setup, few steps, 3 tabs | Done (Chat / Files / More, paste one key) |
+| Sign in with a Google account | Not possible as OAuth (needs a Google Cloud client owned by the publisher). Done as: free Gemini key from the user's Google account in one flow; **Web chats** tab for logging into the chat websites yourself |
+| Use Claude/ChatGPT *subscriptions* as the AI inside the app | **Declined**: no official API for consumer subscriptions; automating the websites would break their terms. Use API keys; use the Web chats tab to chat there directly |
+| In-app updates | Done |
+| Help text per provider | Done |
+| AI on the phone in one tap, no Termux | Done (bundled llama.cpp); GPU build not included (build blocked) |
+| Choose models, import own .gguf, model library with RAM fit | Done |
+| Local AI speed/RAM settings (context, threads, batch, mlock, flash-attn, 8-bit cache, parallel chats), CPU build chosen per phone | Done; GPU toggle disabled until a Vulkan binary is shipped |
+| Download and chats keep working in the background | Done (foreground service, process-wide state) |
+| Several chats/projects at the same time | Done (per-chat state, approvals and activity; local model serves N chats) |
+| Separate AI per task: code, chat, pictures, voice | Done (More → AI roles) |
+| Make pictures | Done (OpenAI / Gemini image APIs; agent tool `generate_image`) |
+| Voice in/out | Done (system speech recognizer, system voice or OpenAI speech API) |
+| See what the AI is doing | Done (live status line + activity log per chat) |
+| Code and Chats as separate categories | Done |
+| Several AIs cooperating in one chat | Done (Team: draft → review, or ask everyone) |
+| Many more personas, own personas | Done (30+ built-in, custom ones, usable in chat and as agent advisers) |
+| ADB via Shizuku or something else | Done: Shizuku, root (su), network TCP |
+| Give a direct download link / save / share whatever the AI makes | Done: Share sheet, Save, and a secret-gist link for text files |
+| Folder on the phone (not Downloads) where everything goes automatically | Done: `Documents/MobileAICoder/<project>/…`, pictures in `Pictures/MobileAICoder` (no permission needed). Working copies stay in private storage |
+
+## Known gaps
+GPU/Vulkan for the local model; OAuth logins; Linux userland on the phone (Python/Node/Gradle); LSP; ADB Wi-Fi pairing without Shizuku; stdio MCP;
+parallel multi-agent execution (specialists are read-only advisers); 32-bit ARM and x86 phones for the local model.
+Everything above was built and unit-tested on a PC; the app UI and the native model server have only been exercised by the owner's phone so far.

@@ -7,6 +7,7 @@ import kotlinx.serialization.json.*
 enum class Mode(val label: String, val canModify: Boolean) {
     PLAN("Plan (read-only)", false),
     AGENT("Agent", true),
+    CHAT("Chat", false),
 }
 
 class ToolBox(private val ws: Workspace, private val mode: Mode, private val extras: List<ExtraTool> = emptyList()) {
@@ -30,7 +31,7 @@ class ToolBox(private val ws: Workspace, private val mode: Mode, private val ext
     )
 
     private val activeExtras = extras.filter { mode.canModify || !it.modifies }
-    val definitions: List<ToolDef> = (if (mode.canModify) readOnly + modifying else readOnly) + activeExtras.map { it.def }
+    val definitions: List<ToolDef> = if (mode == Mode.CHAT) emptyList() else (if (mode.canModify) readOnly + modifying else readOnly) + activeExtras.map { it.def }
 
     private suspend fun <T> io(block: () -> T): T = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { block() }
 

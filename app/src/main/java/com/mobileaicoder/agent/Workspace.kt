@@ -42,6 +42,11 @@ class Workspace(root: File) {
         f.writeText(content)
     }
 
+    fun writeBytes(rel: String, bytes: ByteArray) {
+        val f = resolve(rel); require(!f.isDirectory) { "$rel is a directory" }
+        backup(f); f.parentFile?.mkdirs(); f.writeBytes(bytes)
+    }
+
     fun edit(rel: String, old: String, new: String) {
         val f = resolve(rel)
         require(f.isFile) { "Not a file: $rel" }
@@ -107,6 +112,16 @@ class Workspace(root: File) {
         else { target.delete(); "Removed newly created ${relative(target)}" }
         dir.deleteRecursively()
         return msg
+    }
+
+    /** Short overview (file tree + a few small key files) so small models do not have to discover everything with tool calls. */
+    fun contextSnapshot(maxChars: Int = 3500): String {
+        val files = root.walkTopDown().onEnter { it.name !in SKIP_DIRS }.filter { it.isFile }.take(80).toList()
+        if (files.isEmpty()) return "(the project is empty)"
+        val sb = StringBuilder("Files:\n"); files.forEach { sb.appendLine("- ${relative(it)} (${it.length()} bytes)") }
+        val keys = files.filter { it.length() < 4000 && it.name.lowercase() in setOf("readme.md", "index.html", "package.json", "main.py", "agents.md", "claude.md") }.take(3)
+        keys.forEach { sb.appendLine("\n--- ${relative(it)} ---"); sb.appendLine(runCatching { it.readText() }.getOrDefault("")) }
+        return sb.toString().take(maxChars)
     }
 
     fun instructions(): String =

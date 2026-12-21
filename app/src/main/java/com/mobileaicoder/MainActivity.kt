@@ -1,18 +1,24 @@
 package com.mobileaicoder
 
+import android.Manifest
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.activity.result.contract.ActivityResultContracts
 import com.mobileaicoder.ui.AppRoot
-import com.mobileaicoder.ui.AppState
 import com.mobileaicoder.ui.AppTheme
 
 class MainActivity : ComponentActivity() {
+    private val notifPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent { AppTheme { AppRoot(viewModel<AppState>()) } }
+        // so the "AI is working" notification can show while the app runs in the background
+        if (Build.VERSION.SDK_INT >= 33) notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        val state = (application as MobileApp).state
+        setContent { AppTheme { AppRoot(state) } }
     }
 }

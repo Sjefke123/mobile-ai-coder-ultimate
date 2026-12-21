@@ -6,119 +6,167 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.lifecycle.AndroidViewModel
-import androidx.lifecycle.viewModelScope
 import com.mobileaicoder.adb.AdbClient
+import com.mobileaicoder.adb.AdbMode
 import com.mobileaicoder.adb.AdbTool
+import com.mobileaicoder.adb.RootBackend
+import com.mobileaicoder.adb.ShizukuBackend
 import com.mobileaicoder.agent.*
 import com.mobileaicoder.git.GitManager
-import com.mobileaicoder.local.LocalModelSpec
-import com.mobileaicoder.local.LocalModels
-import com.mobileaicoder.local.LocalServer
-import com.mobileaicoder.local.ModelDownloader
+import com.mobileaicoder.local.*
 import com.mobileaicoder.mcp.McpClient
 import com.mobileaicoder.mcp.McpServer
 import com.mobileaicoder.providers.*
 import com.mobileaicoder.security.SecureStore
+import com.mobileaicoder.service.KeepAliveService
+import com.mobileaicoder.share.GistPublisher
+import com.mobileaicoder.share.Storage
 import com.mobileaicoder.skills.SkillManager
 import com.mobileaicoder.update.UpdateInfo
 import com.mobileaicoder.update.Updater
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.*
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
 import java.security.KeyPair
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.UUID
 
-data class ChatLine(val kind: Kind, val text: String) { enum class Kind { USER, AI, TOOL, ERROR } }
+data class ChatLine(val kind: Kind, val text: String) { enum class Kind { USER, AI, TOOL, ERROR, FILE } }
 class Approval(val description: String, val result: CompletableDeferred<Boolean>)
+enum class Role(val label: String, val hint: String) {
+    CODE("Code AI", "Used in code projects"), CHAT("Chat AI", "Used in normal chats"),
+    IMAGE("Photo AI", "Makes pictures"), VOICE("Voice AI", "Reads answers aloud (optional)"),
+}
 
-class AppState(app: Application) : AndroidViewModel(app) {
+/** One conversation (a code project or a chat). Several can run at the same time, each with its own state. */
+class Session(val kind: Kind, val name: String, val dir: File) {
+    enum class Kind { CODE, CHAT }
+    val key get() = "${kind.name}:$name"
+    val lines = mutableStateListOf<ChatLine>()
+    val history = mutableListOf<Msg>()
+    var running by mutableStateOf(false)
+    var action by mutableStateOf("")
+    val activity = mutableStateListOf<String>()
+    var approval by mutableStateOf<Approval?>(null)
+    var mode by mutableStateOf(if (kind == Kind.CODE) Mode.AGENT else Mode.CHAT)
+    var persona by mutableStateOf<String?>(null)
+    var job: Job? = null
+    val changed = linkedSetOf<String>()
+    val title: String get() = lines.firstOrNull { it.kind == ChatLine.Kind.USER }?.text?.take(40) ?: prettyName(name)
+    fun log(text: String) { activity += SimpleDateFormat("HH:mm:ss", Locale.US).format(Date()) + "  " + text; if (activity.size > 300) activity.removeAt(0) }
+    companion object {
+        fun prettyName(n: String) = Regex("chat-(\\d{2})(\\d{2})(\\d{2})-(\\d{2})(\\d{2})").matchEntire(n)?.destructured?.let { (_, mo, d, h, mi) -> "Chat $d/$mo $h:$mi" } ?: n
+    }
+}
+
+class AppState(private val app: Application) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val store = SecureStore(app)
     private val json = Json { ignoreUnknownKeys = true }
-    private val base = File(app.filesDir, "MobileAICoder")
-    private val projectsDir = File(base, "projects").also { it.mkdirs() }
-    private val globalSkills = File(base, "skills").also { it.mkdirs() }
+    private val base = File(app.filesDir, "MobileAICoder").also { r -> listOf("projects", "chats", "models", "skills", "images").forEach { File(r, it).mkdirs() } }
+    private val projectsDir = File(base, "projects")
+    private val chatsDir = File(base, "chats")
+    private val modelsDir = File(base, "models")
+    private val globalSkills = File(base, "skills")
+    private val imagesDir = File(base, "images")
+    private val speaker = Speaker(app)
 
+    // ---- accounts / roles ----
     val accounts = mutableStateListOf<Account>()
     var activeAccountId by mutableStateOf<String?>(null)
     var routing by mutableStateOf(RoutingConfig())
-    val projects = mutableStateListOf<String>()
-    var currentProject by mutableStateOf<String?>(null)
-    val chat = mutableStateListOf<ChatLine>()
-    var running by mutableStateOf(false)
-    var mode by mutableStateOf(Mode.AGENT)
-    var approval by mutableStateOf<Approval?>(null)
-    var notice by mutableStateOf<String?>(null)
-    val terminal = mutableStateListOf<String>()
+    val roleAccount = mutableStateMapOf<Role, String>()
+    val roleModel = mutableStateMapOf<Role, String>()
     var autoEdit by mutableStateOf(true)
+    var autoSave by mutableStateOf(true)
+    var speakAnswers by mutableStateOf(false)
+    var teamMode by mutableStateOf(TeamMode.OFF)
+    val team = mutableStateListOf<String>()
+    fun changeTeamMode(m: TeamMode) { teamMode = m; store.put("teammode", m.name) }
+    fun toggleTeamMember(id: String) { if (id in team) team.remove(id) else team.add(id); store.put("team", team.joinToString(",")) }
+    fun cycleTeamMode() { if (team.size < 2) { notice = "Pick at least two AIs for the team: More → AI roles"; return }; changeTeamMode(TeamMode.entries[(teamMode.ordinal + 1) % TeamMode.entries.size]) }
+    val customPersonas = mutableStateListOf<Persona>()
+    fun addPersona(label: String, prompt: String) { customPersonas += Persona("custom-" + UUID.randomUUID().toString().take(6), label.trim(), "Mine", prompt.trim()); store.put("personas", json.encodeToString(customPersonas.toList())) }
+    fun removePersona(id: String) { customPersonas.removeAll { it.id == id }; store.put("personas", json.encodeToString(customPersonas.toList())) }
+    var notice by mutableStateOf<String?>(null)
+    var fsVersion by mutableStateOf(0)
+
+    // ---- sessions ----
+    private val sessions = HashMap<String, Session>()
+    val sessionList = mutableStateListOf<Session>()
+    var current by mutableStateOf<Session?>(null)
+    val projects = mutableStateListOf<String>()
+    val chats = mutableStateListOf<String>()
+    var currentProject by mutableStateOf<String?>(null)
+    val terminal = mutableStateListOf<String>()
+
+    // ---- misc state ----
     var gitToken by mutableStateOf("")
     val mcpServers = mutableStateListOf<McpServer>()
     val mcpStatus = mutableStateMapOf<String, String>()
-    var adbTarget by mutableStateOf<String?>(null)
     var update by mutableStateOf<UpdateInfo?>(null)
     var updateDismissed by mutableStateOf(false)
     var updateStatus by mutableStateOf("")
     var updateProgress by mutableStateOf(-1)
     private var updateFile: File? = null
-    // ---- on-device model ----
-    private val modelsDir = File(base, "models").also { it.mkdirs() }
-    private val localServer = LocalServer(File(app.applicationInfo.nativeLibraryDir, "libllamaserver.so"))
-    var localStatus by mutableStateOf("")
-    var localProgress by mutableStateOf(-1)
-    var localBusy by mutableStateOf(false)
-    val localSupported: Boolean get() = localServer.available
-    fun localSpec(): LocalModelSpec {
-        val mi = android.app.ActivityManager.MemoryInfo()
-        (getApplication<Application>().getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager).getMemoryInfo(mi)
-        return LocalModels.recommended(mi.totalMem)
-    }
-    private fun installedLocalModel(): File? = LocalModels.all.map { File(modelsDir, it.fileName) }.firstOrNull { LocalModels.looksLikeGguf(it) }
-    val localInstalled: Boolean get() = installedLocalModel() != null
-    var fsVersion by mutableStateOf(0)   // bumped whenever files change so lists refresh
-
-    private val history = mutableListOf<Msg>()
-    private var job: Job? = null
     private val mcpClients = mutableMapOf<String, McpClient>()
 
-    init {
+    private fun bootstrap() {
         store.get("accounts")?.let { runCatching { accounts.addAll(json.decodeFromString<List<Account>>(it)) } }
         activeAccountId = store.get("active") ?: accounts.firstOrNull()?.id
         store.get("routing")?.split(",")?.let { if (it.size == 2) routing = RoutingConfig(it[0] == "1", it[1] == "1") }
+        store.get("roles")?.let { runCatching { json.decodeFromString<Map<String, String>>(it).forEach { (k, v) -> Role.valueOf(k).let { r -> roleAccount[r] = v } } } }
+        store.get("rolemodels")?.let { runCatching { json.decodeFromString<Map<String, String>>(it).forEach { (k, v) -> roleModel[Role.valueOf(k)] = v } } }
+        store.get("teammode")?.let { runCatching { teamMode = TeamMode.valueOf(it) } }; store.get("team")?.split(",")?.filter { it.isNotBlank() }?.let { team.addAll(it) }
+        store.get("personas")?.let { runCatching { customPersonas.addAll(json.decodeFromString<List<Persona>>(it)) } }
         gitToken = store.get("gittoken").orEmpty()
         store.get("mcp")?.let { runCatching { mcpServers.addAll(json.decodeFromString<List<McpServer>>(it)) } }
-        adbTarget = store.get("adbtarget")
-        autoEdit = store.get("autoedit") != "0"
+        autoEdit = store.get("autoedit") != "0"; autoSave = store.get("autosave") != "0"; speakAnswers = store.get("speak") == "1"
+        adbTarget = store.get("adbtarget"); adbMode = store.get("adbmode")?.let { runCatching { AdbMode.valueOf(it) }.getOrNull() } ?: AdbMode.SHIZUKU
+        store.get("localcfg")?.let { runCatching { localSettings = json.decodeFromString(it) } } ?: run { localSettings = LocalSettings.balanced(cores) }
+        refreshProjects(); refreshChats(); refreshLocalFiles()
         checkUpdate(silent = true)
-        refreshProjects()
-        // zero-setup: always have a project open
         if (projects.isEmpty()) { File(projectsDir, "my-project").mkdirs(); refreshProjects() }
         openProject(store.get("lastproject")?.takeIf { it in projects } ?: projects.first())
     }
 
     val activeAccount: Account? get() = accounts.firstOrNull { it.id == activeAccountId }
     val workspace: Workspace? get() = currentProject?.let { Workspace(File(projectsDir, it)) }
-    fun projectDir(name: String) = File(projectsDir, name)
     fun skills() = SkillManager(globalSkills, currentProject?.let { File(projectsDir, it) })
     fun git(): GitManager? = currentProject?.let { GitManager(File(projectsDir, it)) }
+    fun pendingApproval(): Pair<Session, Approval>? = sessionList.firstOrNull { it.approval != null }?.let { it to it.approval!! }
 
-    // ---- accounts / routing ----
+    // ---- accounts / roles ----
     private fun persistAccounts() { store.put("accounts", json.encodeToString(accounts.toList())); activeAccountId?.let { store.put("active", it) } }
     fun addAccount(a: Account) { accounts += a.copy(id = UUID.randomUUID().toString()); if (activeAccountId == null) activeAccountId = accounts.last().id; persistAccounts() }
-    fun removeAccount(id: String) { accounts.removeAll { it.id == id }; if (activeAccountId == id) activeAccountId = accounts.firstOrNull()?.id; persistAccounts() }
+    fun removeAccount(id: String) { accounts.removeAll { it.id == id }; roleAccount.entries.removeAll { it.value == id }; persistRoles(); if (activeAccountId == id) activeAccountId = accounts.firstOrNull()?.id; persistAccounts() }
     fun activate(id: String) { activeAccountId = id; persistAccounts() }
     fun changeAutoEdit(on: Boolean) { autoEdit = on; store.put("autoedit", if (on) "1" else "0") }
+    fun changeAutoSave(on: Boolean) { autoSave = on; store.put("autosave", if (on) "1" else "0") }
+    fun changeSpeak(on: Boolean) { speakAnswers = on; store.put("speak", if (on) "1" else "0"); if (!on) speaker.stop() }
+    fun updateRouting(r: RoutingConfig) { routing = r; store.put("routing", (if (r.auto) "1" else "0") + "," + (if (r.fallback) "1" else "0")) }
+    private fun persistRoles() {
+        store.put("roles", json.encodeToString(roleAccount.mapKeys { it.key.name }))
+        store.put("rolemodels", json.encodeToString(roleModel.mapKeys { it.key.name }))
+    }
+    fun assignRole(role: Role, accountId: String?, model: String? = null) {
+        if (accountId == null) roleAccount.remove(role) else roleAccount[role] = accountId
+        if (model != null) roleModel[role] = model
+        persistRoles()
+    }
+    private fun roleAccountFor(role: Role) = accounts.firstOrNull { it.id == roleAccount[role] }
+    private fun roleModelFor(role: Role, a: Account) = roleModel[role]?.takeIf { it.isNotBlank() } ?: when (role) { Role.IMAGE -> RoleDefaults.imageModel(a.kind); Role.VOICE -> RoleDefaults.speechModel(a.kind); else -> a.model }
 
     /** One-step setup: validates the key with a tiny request and only then saves the account. */
     fun quickConnect(kind: ProviderKind, key: String, baseUrl: String = kind.defaultBaseUrl, model: String = kind.defaultModel, onResult: (String, Boolean) -> Unit) {
         val a = Account("", kind.label, kind, baseUrl.trim(), model.trim(), key.trim(), Tier.STRONG)
-        viewModelScope.launch {
+        scope.launch {
             try {
                 withContext(Dispatchers.IO) { a.toProvider().chat("", listOf(Msg.User("Reply with the single word OK.")), emptyList()) }
                 addAccount(a); activate(accounts.last().id); onResult("Connected!", true)
@@ -127,10 +175,8 @@ class AppState(app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) { onResult("Could not connect: ${e.message?.take(120)}", false) }
         }
     }
-
-    fun updateRouting(r: RoutingConfig) { routing = r; store.put("routing", (if (r.auto) "1" else "0") + "," + (if (r.fallback) "1" else "0")) }
     fun testAccount(a: Account, onResult: (String) -> Unit) {
-        viewModelScope.launch {
+        scope.launch {
             val r = try {
                 val reply = withContext(Dispatchers.IO) { a.toProvider().chat("", listOf(Msg.User("Reply with the single word OK.")), emptyList()) }
                 "Connected: ${reply.text.take(60).ifBlank { "(empty reply)" }}"
@@ -139,9 +185,20 @@ class AppState(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    // ---- projects ----
+    // ---- projects & chats ----
     fun refreshProjects() { projects.clear(); projects.addAll(projectsDir.listFiles()?.filter { it.isDirectory }?.map { it.name }?.sorted().orEmpty()) }
+    fun refreshChats() { chats.clear(); chats.addAll(chatsDir.listFiles()?.filter { it.isDirectory }?.map { it.name }?.sortedDescending().orEmpty()) }
     private fun cleanName(n: String) = n.trim().replace(Regex("[^A-Za-z0-9._-]"), "-")
+
+    private fun sessionFor(kind: Session.Kind, name: String): Session {
+        val key = "${kind.name}:$name"
+        return sessions.getOrPut(key) {
+            val s = Session(kind, name, File(if (kind == Session.Kind.CODE) projectsDir else chatsDir, name).also { it.mkdirs() })
+            val (h, lines) = SessionStore.load(s.dir)
+            s.history.addAll(h); s.lines.addAll(lines.map { ChatLine(runCatching { ChatLine.Kind.valueOf(it.kind) }.getOrDefault(ChatLine.Kind.AI), it.text) })
+            sessionList += s; s
+        }
+    }
     fun createProject(name: String): Boolean {
         val clean = cleanName(name)
         if (clean.isBlank() || clean.startsWith(".")) { notice = "Invalid project name"; return false }
@@ -150,24 +207,46 @@ class AppState(app: Application) : AndroidViewModel(app) {
     }
     fun openProject(name: String) {
         store.put("lastproject", name)
-        currentProject = name; chat.clear(); history.clear(); terminal.clear(); fsVersion++
-        val (h, lines) = SessionStore.load(File(projectsDir, name))
-        history.addAll(h); chat.addAll(lines.map { ChatLine(runCatching { ChatLine.Kind.valueOf(it.kind) }.getOrDefault(ChatLine.Kind.AI), it.text) })
+        if (currentProject != name) terminal.clear()
+        currentProject = name; current = sessionFor(Session.Kind.CODE, name); fsVersion++
     }
-    fun deleteProject(name: String) { File(projectsDir, name).deleteRecursively(); if (currentProject == name) currentProject = null; refreshProjects() }
-    fun newSession() { workspace?.let { SessionStore.clear(it.root) }; chat.clear(); history.clear() }
+    fun createChat() {
+        val name = "chat-" + SimpleDateFormat("yyMMdd-HHmmss", Locale.US).format(Date())
+        refreshChats(); chats.add(0, name); current = sessionFor(Session.Kind.CHAT, name)
+    }
+    fun chatTitle(name: String) = sessions["CHAT:$name"]?.title ?: Session.prettyName(name)
+    fun openChat(name: String) { current = sessionFor(Session.Kind.CHAT, name) }
+    fun deleteProject(name: String) {
+        sessions.remove("CODE:$name")?.let { it.job?.cancel(); sessionList.remove(it) }
+        File(projectsDir, name).deleteRecursively(); if (currentProject == name) currentProject = null
+        refreshProjects(); if (currentProject == null) projects.firstOrNull()?.let { openProject(it) } ?: run { File(projectsDir, "my-project").mkdirs(); refreshProjects(); openProject("my-project") }
+    }
+    fun deleteChat(name: String) {
+        sessions.remove("CHAT:$name")?.let { it.job?.cancel(); sessionList.remove(it); if (current == it) current = null }
+        File(chatsDir, name).deleteRecursively(); refreshChats()
+    }
+    fun newSession(s: Session) { SessionStore.clear(s.dir); s.lines.clear(); s.history.clear(); s.activity.clear() }
+    fun projectDir(name: String) = File(projectsDir, name)
 
-    fun exportZip(name: String, out: OutputStream) = viewModelScope.launch(Dispatchers.IO) {
+    fun exportZip(name: String, out: OutputStream) = scope.launch(Dispatchers.IO) {
         try { ZipUtil.zip(File(projectsDir, name), out); notice = "Exported $name.zip" } catch (e: Exception) { notice = "Export failed: ${e.message}" } finally { runCatching { out.close() } }
     }
-    fun importZip(fileName: String, input: InputStream) = viewModelScope.launch(Dispatchers.IO) {
+    /** ZIP of a project → Documents/MobileAICoder and the share sheet. */
+    fun zipAndShare(name: String) = scope.launch {
+        try {
+            val f = withContext(Dispatchers.IO) { File(app.cacheDir, "share/$name.zip").also { it.parentFile?.mkdirs(); it.outputStream().use { o -> ZipUtil.zip(File(projectsDir, name), o) }; Storage.saveToPhone(app, it, "", "$name.zip") } }
+            notice = "Saved Documents/MobileAICoder/$name.zip"
+            app.startActivity(Storage.shareIntent(app, f))
+        } catch (e: Exception) { notice = "Could not create ZIP: ${e.message}" }
+    }
+    fun importZip(fileName: String, input: InputStream) = scope.launch(Dispatchers.IO) {
         var name = cleanName(fileName.removeSuffix(".zip")).ifBlank { "imported" }
         while (File(projectsDir, name).exists()) name += "-1"
         try { val n = ZipUtil.unzip(input, File(projectsDir, name)); notice = "Imported $n files into $name" }
         catch (e: Exception) { File(projectsDir, name).deleteRecursively(); notice = "Import failed: ${e.message}" } finally { runCatching { input.close() } }
         withContext(Dispatchers.Main) { refreshProjects() }
     }
-    fun cloneRepo(url: String) = viewModelScope.launch {
+    fun cloneRepo(url: String) = scope.launch {
         val name = cleanName(url.trimEnd('/').substringAfterLast('/').removeSuffix(".git")).ifBlank { "repo" }
         val dest = File(projectsDir, name)
         if (dest.exists()) { notice = "Project '$name' already exists"; return@launch }
@@ -176,66 +255,330 @@ class AppState(app: Application) : AndroidViewModel(app) {
         catch (e: Exception) { dest.deleteRecursively(); notice = "Clone failed: ${e.message?.take(200)}" }
     }
 
+    // ---- sharing created files ----
+    fun fileOf(s: Session, rel: String): File? = runCatching { Workspace(s.dir).resolve(rel) }.getOrNull()?.takeIf { it.isFile }
+    fun saveToPhone(s: Session, rel: String) {
+        val f = fileOf(s, rel) ?: run { notice = "File not found"; return }
+        scope.launch(Dispatchers.IO) { notice = try { "Saved to " + Storage.saveToPhone(app, f, "${s.name}/${rel.substringBeforeLast('/', "")}", f.name) } catch (e: Exception) { "Save failed: ${e.message}" } }
+    }
+    fun share(s: Session, rel: String) { fileOf(s, rel)?.let { app.startActivity(Storage.shareIntent(app, it)) } ?: run { notice = "File not found" } }
+    /** Uploads one text file as a secret gist and returns the direct link. */
+    fun publishLink(s: Session, rel: String, onResult: (String?, String?) -> Unit) {
+        val f = fileOf(s, rel) ?: return onResult(null, "File not found")
+        if (Storage.mimeOf(f.name).let { !it.startsWith("text/") && it != "application/json" }) return onResult(null, "Links work for text files. Use Share or Save for images and other files.")
+        scope.launch {
+            try { onResult(withContext(Dispatchers.IO) { GistPublisher.publish(gitToken, f.name, f.readText()) }, null) } catch (e: Exception) { onResult(null, e.message) }
+        }
+    }
+
     // ---- git ----
     fun saveGitToken(t: String) { gitToken = t.trim(); store.put("gittoken", gitToken) }
     fun gitOp(block: (GitManager) -> String, onResult: (String) -> Unit) {
         val g = git() ?: run { onResult("Open a project first"); return }
-        viewModelScope.launch {
+        scope.launch {
             val r = try { withContext(Dispatchers.IO) { block(g) } } catch (e: Exception) { "Error: ${e.message?.take(300)}" }
             fsVersion++; onResult(r)
         }
     }
 
-    /** One tap: download the recommended model (resumable), start it, and add the account. */
-    fun installLocalModel() {
-        if (localBusy) return
-        if (!localSupported) { localStatus = "On-device AI needs a 64-bit ARM phone; this device is not supported."; return }
-        localBusy = true
-        viewModelScope.launch {
-            try {
-                val spec = localSpec()
-                var file = installedLocalModel() ?: File(modelsDir, spec.fileName)
-                if (!LocalModels.looksLikeGguf(file)) {
-                    localStatus = "Downloading ${spec.label} (~${spec.sizeMb} MB). Keep the app open; use Wi-Fi."
-                    withContext(Dispatchers.IO) { ModelDownloader().download(LocalModels.resolveUrl(spec), file) { d, t -> if (t > 0) localProgress = (d * 100 / t).toInt() } }
-                }
-                localProgress = -1; localStatus = "Starting the model… (the first start can take a minute)"
-                val err = withContext(Dispatchers.IO) { localServer.start(file, threads = 4); localServer.waitHealthy() }
-                if (err != null) { localStatus = err; return@launch }
-                if (accounts.none { it.kind == ProviderKind.LOCAL_PHONE }) addAccount(Account("", "On this phone", ProviderKind.LOCAL_PHONE, LocalModels.BASE_URL, "local", "", Tier.FAST))
-                activate(accounts.first { it.kind == ProviderKind.LOCAL_PHONE }.id)
-                localStatus = "Ready — the AI now runs on this phone."
-            } catch (e: Exception) { localProgress = -1; localStatus = "Failed: ${e.message?.take(160)}" }
-            finally { localBusy = false }
+    // ---- MCP ----
+    private fun persistMcp() { store.put("mcp", json.encodeToString(mcpServers.toList())) }
+    fun addMcp(name: String, url: String, token: String) { mcpServers += McpServer(UUID.randomUUID().toString(), name.trim().ifBlank { "server" }, url.trim(), token.trim()); persistMcp() }
+    fun removeMcp(id: String) { mcpServers.removeAll { it.id == id }; mcpClients.remove(id); persistMcp() }
+    fun testMcp(s: McpServer) = scope.launch {
+        mcpStatus[s.id] = "Connecting…"
+        mcpStatus[s.id] = try { val c = McpClient(s); val t = withContext(Dispatchers.IO) { c.listTools() }; mcpClients[s.id] = c; "OK · ${t.size} tools: " + t.take(5).joinToString { it.name } }
+        catch (e: Exception) { "Failed: ${e.message?.take(150)}" }
+    }
+
+    // ---- ADB: Shizuku / root / network ----
+    var adbTarget by mutableStateOf<String?>(null)
+    var adbMode by mutableStateOf(AdbMode.SHIZUKU)
+    private val shizuku = ShizukuBackend(app)
+    private val root = RootBackend()
+    var shizukuStatus by mutableStateOf("")
+    var rootAvailable by mutableStateOf<Boolean?>(null)
+    fun changeAdbMode(m: AdbMode) { adbMode = m; store.put("adbmode", m.name); refreshAdbStatus() }
+    fun refreshAdbStatus() {
+        shizukuStatus = shizuku.status()
+        scope.launch { rootAvailable = withContext(Dispatchers.IO) { root.available() } }
+    }
+    fun requestShizuku() = shizuku.requestPermission().also { scope.launch { delay(1500); refreshAdbStatus() } }
+    fun shizukuInstalled() = shizuku.installed()
+    private fun adbKey(): KeyPair { store.get("adbkey")?.let { return AdbClient.decodeKey(it) }; val k = AdbClient.generateKey(); store.put("adbkey", AdbClient.encodeKey(k)); return k }
+    fun updateAdbTarget(hostPort: String?) { adbTarget = hostPort?.trim()?.takeIf { it.isNotBlank() }; if (adbTarget == null) store.remove("adbtarget") else store.put("adbtarget", adbTarget!!) }
+    fun adbReady(): Boolean = when (adbMode) { AdbMode.SHIZUKU -> shizuku.running() && shizuku.permitted(); AdbMode.ROOT -> rootAvailable == true; AdbMode.TCP -> adbTarget != null }
+    fun adbLabel(): String = if (adbMode == AdbMode.TCP) "network ${adbTarget}" else adbMode.label
+    fun adbShell(cmd: String): String = when (adbMode) {
+        AdbMode.SHIZUKU -> shizuku.shell(cmd)
+        AdbMode.ROOT -> root.shell(cmd)
+        AdbMode.TCP -> { val t = adbTarget ?: throw IllegalStateException("No ADB target. Use: adb connect <host>:<port>"); AdbClient(t.substringBeforeLast(':'), t.substringAfterLast(':').toIntOrNull() ?: 5555, adbKey()).shell(cmd) }
+    }
+    private fun adbCommand(line: String): String {
+        val args = line.trim().removePrefix("adb").trim()
+        return when {
+            args.startsWith("connect ") -> { val t = args.removePrefix("connect ").trim().let { if (':' in it) it else "$it:5555" }; updateAdbTarget(t); changeAdbMode(AdbMode.TCP); "connected to $t (${adbShell("getprop ro.product.model")})" }
+            args == "devices" -> if (adbReady()) "List of devices attached\n${adbLabel()}\tdevice" else "No device ready (${adbMode.label}). Open More → ADB."
+            args == "disconnect" -> { updateAdbTarget(null); "disconnected" }
+            args.startsWith("shell ") -> adbShell(args.removePrefix("shell ").trim())
+            args == "shell" -> "Interactive shell not supported; use: adb shell <command>"
+            else -> "Supported: adb connect <host:port>, adb devices, adb disconnect, adb shell <command>."
         }
     }
 
-    fun removeLocalModel() {
-        localServer.stop()
-        LocalModels.all.forEach { File(modelsDir, it.fileName).delete(); File(modelsDir, it.fileName + ".part").delete() }
-        accounts.filter { it.kind == ProviderKind.LOCAL_PHONE }.forEach { removeAccount(it.id) }
+    // ---- images & voice ----
+    var imageBytes by mutableStateOf<ByteArray?>(null)
+    var imageStatus by mutableStateOf("")
+    var imageBusy by mutableStateOf(false)
+    private fun imageSetup(): Pair<Account, String>? { val a = roleAccountFor(Role.IMAGE) ?: return null; val m = roleModelFor(Role.IMAGE, a); return if (m.isBlank()) null else a to m }
+    val imageConfigured: Boolean get() = imageSetup() != null
+    private suspend fun generate(prompt: String): ByteArray { val (a, m) = imageSetup() ?: throw IllegalStateException("Choose a Photo AI first (More → AI roles)"); return ImageClient(a.baseUrl, a.apiKey, m).generate(prompt) }
+
+    fun makeImage(prompt: String) {
+        if (imageBusy) return
+        imageBusy = true; imageStatus = "Creating your picture…"
+        scope.launch {
+            try {
+                val bytes = generate(prompt); imageBytes = bytes
+                val name = prompt.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-').take(30).ifBlank { "image" } + "-" + System.currentTimeMillis() % 10000 + ".png"
+                val f = withContext(Dispatchers.IO) { File(imagesDir, name).also { it.writeBytes(bytes) } }
+                val saved = withContext(Dispatchers.IO) { if (autoSave) Storage.saveToPhone(app, f, "images", name) else null }
+                imageStatus = if (saved != null) "Done. Saved to $saved" else "Done."
+                lastImage = f
+            } catch (e: Exception) { imageStatus = "Failed: ${e.message?.take(200)}" } finally { imageBusy = false }
+        }
+    }
+    var lastImage: File? = null
+    fun shareLastImage() { lastImage?.let { app.startActivity(Storage.shareIntent(app, it)) } }
+    fun saveImageToProject() {
+        val f = lastImage ?: return; val ws = workspace ?: return
+        runCatching { ws.writeBytes("images/${f.name}", f.readBytes()); fsVersion++; notice = "Saved to project: images/${f.name}" }.onFailure { notice = it.message }
+    }
+
+    fun speak(text: String) {
+        val a = roleAccountFor(Role.VOICE)
+        val m = a?.let { roleModelFor(Role.VOICE, it) }.orEmpty()
+        if (a != null && m.isNotBlank()) scope.launch {
+            try { speaker.playMp3(SpeechClient(a.baseUrl, a.apiKey, m).synthesize(Speaker.clean(text))) } catch (e: Exception) { speaker.speakSystem(text) }
+        } else speaker.speakSystem(text)
+    }
+    fun stopSpeaking() = speaker.stop()
+
+    // ---- on-device AI ----
+    private val nativeDir = File(app.applicationInfo.nativeLibraryDir)
+    private val localServer = LocalServer(File(nativeDir, "libllamaserver.so"))
+    val cores: Int = Runtime.getRuntime().availableProcessors()
+    var localSettings by mutableStateOf(LocalSettings())
+    var localStatus by mutableStateOf("")
+    var localProgress by mutableStateOf(-1)
+    var localBusy by mutableStateOf(false)
+    var localActiveModel by mutableStateOf<String?>(null)
+    var localBackendLabel by mutableStateOf("")
+    val localFiles = mutableStateListOf<File>()
+    val localSupported: Boolean get() = localServer.available
+    val totalRamBytes: Long by lazy { android.app.ActivityManager.MemoryInfo().also { (app.getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager).getMemoryInfo(it) }.totalMem }
+    fun gpuBinaryPresent() = File(nativeDir, "libllamaserver_vk.so").isFile
+    fun cpuDescription() = if (NativeBins.hasDotprod(NativeBins.cpuInfo())) "fast CPU build (dot-product)" else "compatible CPU build"
+    fun localSpec(): LocalModelSpec = LocalModels.recommended(totalRamBytes)
+    fun refreshLocalFiles() { localFiles.clear(); localFiles.addAll(modelsDir.listFiles()?.filter { it.name.endsWith(".gguf") && LocalModels.looksLikeGguf(it) }?.sortedBy { it.name }.orEmpty()) }
+    fun fileOf(spec: LocalModelSpec) = File(modelsDir, spec.fileName)
+    val localInstalled: Boolean get() = localFiles.isNotEmpty()
+    fun changeLocalSettings(s: LocalSettings, restart: Boolean = true) {
+        localSettings = s; store.put("localcfg", json.encodeToString(s))
+        if (restart && localActiveModel != null && !localBusy) localFiles.firstOrNull { it.name == localActiveModel }?.let { startLocal(it) }
+    }
+
+    private suspend fun launchLocalServer(file: File): String? = withContext(Dispatchers.IO) {
+        var (exe, label) = NativeBins.choose(nativeDir, localSettings.gpu)
+        localServer.start(file, localSettings, exe)
+        var err = localServer.waitHealthy(if (localSettings.gpu) 120_000 else 240_000)
+        if (err != null && localSettings.gpu) {
+            localServer.stop(); val (cpu, cpuLabel) = NativeBins.choose(nativeDir, false)
+            localServer.start(file, localSettings.copy(gpu = false), cpu); err = localServer.waitHealthy(); label = "$cpuLabel (GPU failed, fell back)"
+        }
+        if (err == null) { localBackendLabel = label; localActiveModel = file.name }
+        err
+    }
+
+    private fun ensureLocalAccount() {
+        if (accounts.none { it.kind == ProviderKind.LOCAL_PHONE }) { addAccount(Account("", "On this phone", ProviderKind.LOCAL_PHONE, LocalModels.BASE_URL, "local", "", Tier.FAST)); activate(accounts.last().id) }
+    }
+
+    /** Starts (loads) a model that is already on the phone. */
+    fun startLocal(file: File) {
+        if (localBusy) return
+        localBusy = true; refreshBackground(); localStatus = "Starting ${file.name}… (the first start can take a minute)"
+        scope.launch {
+            try {
+                val err = launchLocalServer(file)
+                if (err != null) localStatus = err else { ensureLocalAccount(); localStatus = "Ready — running on ${localBackendLabel}." }
+            } catch (e: Exception) { localStatus = "Failed: ${e.message?.take(160)}" } finally { localBusy = false; refreshBackground() }
+        }
+    }
+
+    /** One tap: download (resumable, continues in the background), start, and connect. */
+    fun installLocalModel(spec: LocalModelSpec = localSpec()) {
+        if (localBusy) return
+        if (!localSupported) { localStatus = "On-device AI needs a 64-bit ARM phone; this device is not supported."; return }
+        localBusy = true; refreshBackground()
+        scope.launch {
+            try {
+                val file = fileOf(spec)
+                if (!LocalModels.looksLikeGguf(file)) {
+                    localStatus = "Downloading ${spec.label} (~${spec.sizeMb} MB). You can leave the app; it keeps going."
+                    withContext(Dispatchers.IO) { ModelDownloader().download(LocalModels.resolveUrl(spec), file) { d, t -> if (t > 0) { val p = (d * 100 / t).toInt(); if (p != localProgress) { localProgress = p; if (p % 5 == 0) refreshBackground() } } } }
+                    refreshLocalFiles()
+                }
+                localProgress = -1; localStatus = "Starting the model… (the first start can take a minute)"
+                val err = launchLocalServer(file)
+                if (err != null) { localStatus = err; return@launch }
+                ensureLocalAccount(); localStatus = "Ready — the AI now runs on this phone (${localBackendLabel})."
+            } catch (e: Exception) { localProgress = -1; localStatus = "Failed: ${e.message?.take(160)}" } finally { localBusy = false; localProgress = -1; refreshBackground() }
+        }
+    }
+    fun importLocalModel(fileName: String, input: InputStream) = scope.launch {
+        localStatus = "Importing…"
+        try {
+            val name = fileName.substringAfterLast('/').let { if (it.endsWith(".gguf")) it else "$it.gguf" }
+            val f = File(modelsDir, name)
+            withContext(Dispatchers.IO) { input.use { i -> f.outputStream().use { i.copyTo(it) } } }
+            if (!LocalModels.looksLikeGguf(f)) { f.delete(); localStatus = "That file is not a GGUF model." } else { refreshLocalFiles(); localStatus = "Imported $name" }
+        } catch (e: Exception) { localStatus = "Import failed: ${e.message?.take(120)}" }
+    }
+    fun deleteLocalModel(file: File) {
+        if (localActiveModel == file.name) { localServer.stop(); localActiveModel = null }
+        file.delete(); File(file.path + ".part").delete(); refreshLocalFiles()
+        if (localFiles.isEmpty()) accounts.filter { it.kind == ProviderKind.LOCAL_PHONE }.forEach { removeAccount(it.id) }
         localStatus = "Model removed."
     }
+    fun stopLocal() { localServer.stop(); localActiveModel = null; localStatus = "Stopped."; refreshBackground() }
 
-    /** Android may have stopped the model while the app was in the background; bring it back before using it. */
-    private suspend fun ensureLocalRunning(): String? = withContext(Dispatchers.IO) {
+    /** Android may have stopped the model while the app was away; bring it back before using it. */
+    private suspend fun ensureLocalRunning(s: Session): String? = withContext(Dispatchers.IO) {
         if (localServer.isHealthy()) return@withContext null
-        val f = installedLocalModel() ?: return@withContext "The on-phone model is not installed. Open More → Accounts to install it."
-        chat += ChatLine(ChatLine.Kind.TOOL, "▸ starting the on-phone model…")
-        localServer.start(f, threads = 4); localServer.waitHealthy()
+        val f = localFiles.firstOrNull { it.name == localActiveModel } ?: localFiles.firstOrNull() ?: return@withContext "The on-phone model is not installed. Open More → Local AI."
+        s.action = "Starting the on-phone model…"; s.log("Starting on-phone model ${f.name}")
+        launchLocalServer(f)
     }
 
-    override fun onCleared() { localServer.stop(); super.onCleared() }
+    // ---- background work (foreground service) ----
+    fun refreshBackground() {
+        val running = sessionList.filter { it.running }
+        val text = when {
+            localBusy && localProgress >= 0 -> "Downloading AI model… $localProgress%"
+            localBusy -> "Starting on-device AI…"
+            running.isNotEmpty() -> (if (running.size > 1) "${running.size} chats working · " else "") + running.first().action.ifBlank { "Working…" }
+            localActiveModel != null && localSettings.keepRunning -> "On-device AI is running"
+            else -> null
+        }
+        KeepAliveService.set(app, text)
+    }
+
+    // ---- agent ----
+    private suspend fun buildExtras(s: Session, ws: Workspace): List<ExtraTool> = withContext(Dispatchers.IO) {
+        val l = mutableListOf<ExtraTool>()
+        val sm = SkillManager(globalSkills, s.dir); if (sm.enabled().isNotEmpty()) l += LoadSkillTool(sm)
+        val g = GitManager(ws.root); l += GitStatusTool(g); l += GitDiffTool(g); l += GitCommitTool(g)
+        if (adbReady()) l += AdbTool(adbLabel()) { c -> adbShell(c) }
+        if (imageConfigured) l += GenerateImageTool(ws) { p -> generate(p) }
+        mcpServers.filter { it.enabled }.forEach { m ->
+            try { val c = mcpClients.getOrPut(m.id) { McpClient(m) }; c.listTools().forEach { l += McpToolAdapter(c, m, it) } }
+            catch (e: Exception) { s.lines += ChatLine(ChatLine.Kind.ERROR, "MCP '${m.name}' unavailable: ${e.message?.take(120)}") }
+        }
+        l
+    }
+
+    fun send(s: Session, text: String) {
+        if (s.running || text.isBlank()) return
+        if (accounts.isEmpty()) { notice = "Add an AI account first (Chat tab)"; return }
+        val role = if (s.kind == Session.Kind.CODE) Role.CODE else Role.CHAT
+        val order = Router.order(accounts.toList(), roleAccount[role] ?: activeAccountId, text, s.mode, routing)
+        val ws = Workspace(s.dir)
+        s.lines += ChatLine(ChatLine.Kind.USER, text); s.running = true; s.changed.clear(); s.action = "Thinking…"; s.log("You: ${text.take(80)}"); refreshBackground()
+        val mark = s.history.size
+        val shown = linkedSetOf<String>()
+        s.job = scope.launch {
+            try {
+                val provider = FallbackProvider(order, { s.lines += ChatLine(ChatLine.Kind.TOOL, "↪ $it"); s.log(it) })
+                if (order.first().kind == ProviderKind.LOCAL_PHONE) ensureLocalRunning(s)?.let { s.lines += ChatLine(ChatLine.Kind.ERROR, it); return@launch }
+                s.log("Using ${order.first().label} · ${order.first().model}")
+                val code = s.kind == Session.Kind.CODE
+                val members = team.mapNotNull { id -> accounts.firstOrNull { it.id == id } }
+                if (!code && teamMode != TeamMode.OFF && members.size >= 2) {
+                    val persona = Personas.find(s.persona, customPersonas.toList())?.prompt.orEmpty()
+                    s.history += Msg.User(text)
+                    val out = TeamChat.run(teamMode, members.map { it.label to it.toProvider() }, "You are a friendly, concise assistant. $persona", s.history.toList(), text) { st -> s.action = st; s.log(st); refreshBackground() }
+                    val finalText = if (teamMode == TeamMode.RELAY) out.last().second else out.firstOrNull { !it.second.startsWith("Failed") }?.second ?: out.first().second
+                    if (teamMode == TeamMode.RELAY) s.lines += ChatLine(ChatLine.Kind.TOOL, "▸ ${out.first().first}: first draft written")
+                    out.filter { teamMode == TeamMode.ALL || it === out.last() }.forEach { (who, t) -> s.lines += ChatLine(ChatLine.Kind.AI, (if (teamMode == TeamMode.ALL) "【$who】\n" else "") + t) }
+                    s.history += Msg.Assistant(finalText, emptyList())
+                    if (speakAnswers) speak(finalText)
+                    return@launch
+                }
+                val extras = if (code) buildExtras(s, ws) else emptyList()
+                val idx = if (code) SkillManager(globalSkills, s.dir).promptIndex() else ""
+                var lastAnswer = ""
+                AgentEngine(provider, ws, extras, idx, roles = Personas.promptMap(customPersonas.toList()), persona = Personas.find(s.persona, customPersonas.toList())?.prompt, contextHint = if (code && order.first().kind == ProviderKind.LOCAL_PHONE) withContext(Dispatchers.IO) { ws.contextSnapshot() } else "").run(s.history, text, s.mode, approve = { desc ->
+                    if (autoEdit && (desc.startsWith("Create ") || desc.startsWith("Overwrite ") || desc.startsWith("Edit "))) return@run true
+                    val a = Approval(desc, CompletableDeferred()); s.approval = a; s.action = "Waiting for your approval"; s.log("Waiting for approval: ${desc.lineSequence().first().take(60)}"); refreshBackground()
+                    try { a.result.await() } finally { s.approval = null }
+                }) { e ->
+                    when (e) {
+                        is AgentEvent.Thinking -> { s.action = "Thinking… (step ${e.step})"; s.log("Thinking (step ${e.step})") }
+                        is AgentEvent.Say -> { s.lines += ChatLine(ChatLine.Kind.AI, e.text); lastAnswer = e.text; s.log("Answered") }
+                        is AgentEvent.ToolStart -> { s.action = "Running ${e.name}"; s.lines += ChatLine(ChatLine.Kind.TOOL, "▸ ${e.name} ${e.summary}"); s.log("Tool: ${e.name}")
+                            if (e.name in setOf("write_file", "edit_file", "generate_image")) e.args["path"]?.jsonPrimitive?.content?.let { p -> s.changed += p } }
+                        is AgentEvent.ToolEnd -> { s.lines += ChatLine(if (e.isError) ChatLine.Kind.ERROR else ChatLine.Kind.TOOL, e.output.take(600)); s.log(if (e.isError) "Tool failed" else "Tool done")
+                            if (!e.isError && e.name in setOf("write_file", "edit_file", "generate_image")) s.changed.lastOrNull()?.let { p -> if (shown.add(p)) s.lines += ChatLine(ChatLine.Kind.FILE, p) } }
+                        is AgentEvent.Failed -> { s.lines += ChatLine(ChatLine.Kind.ERROR, e.message); s.log("Failed: ${e.message.take(80)}") }
+                    }
+                    fsVersion++; refreshBackground()
+                }
+                if (speakAnswers && lastAnswer.isNotBlank()) speak(lastAnswer)
+                if (code && autoSave && s.changed.isNotEmpty()) autoExport(s, ws)
+            } finally {
+                // never leave a dangling tool_use in the history that the API would reject next turn
+                if (s.history.lastOrNull() is Msg.Assistant && (s.history.last() as Msg.Assistant).toolCalls.isNotEmpty()) while (s.history.size > mark) s.history.removeAt(s.history.size - 1)
+                s.running = false; s.approval = null; s.action = ""
+                withContext(NonCancellable + Dispatchers.IO) { runCatching { SessionStore.save(s.dir, s.history, s.lines.map { StoredLine(it.kind.name, it.text) }) } }
+                refreshBackground()
+            }
+        }
+    }
+
+    /** Copies what this run created or changed into Documents/MobileAICoder/<project>/… automatically. */
+    private suspend fun autoExport(s: Session, ws: Workspace) = withContext(Dispatchers.IO) {
+        var n = 0
+        s.changed.toList().forEach { rel ->
+            val f = runCatching { ws.resolve(rel) }.getOrNull()?.takeIf { it.isFile } ?: return@forEach
+            runCatching { Storage.saveToPhone(app, f, "${s.name}/${rel.substringBeforeLast('/', "")}", f.name); n++ }
+        }
+        if (n > 0) { s.lines += ChatLine(ChatLine.Kind.TOOL, "📁 Saved $n file(s) to Documents/MobileAICoder/${s.name}"); s.log("Saved $n files to Downloads") }
+    }
+
+    fun stop(s: Session) { s.job?.cancel(); s.approval?.result?.complete(false) }
+    fun answer(s: Session, allow: Boolean) { s.approval?.result?.complete(allow) }
+    fun undo() { val ws = workspace ?: return; notice = ws.undoLast() ?: "Nothing to undo"; fsVersion++ }
+
+    // ---- terminal ----
+    fun runTerminal(cmd: String) {
+        val ws = workspace ?: run { notice = "Open a project first"; return }
+        terminal += "$ $cmd"
+        scope.launch {
+            terminal += withContext(Dispatchers.IO) {
+                runCatching { if (cmd.trim() == "adb" || cmd.trim().startsWith("adb ")) adbCommand(cmd) else ws.run(cmd, 120) }.getOrElse { "Error: ${it.message}" }
+            }
+            fsVersion++
+        }
+    }
 
     // ---- in-app update ----
     fun currentVersion(): Pair<Int, String> {
-        val app = getApplication<Application>()
         val pi = app.packageManager.getPackageInfo(app.packageName, 0)
         return pi.longVersionCode.toInt() to (pi.versionName ?: "")
     }
-
     fun checkUpdate(silent: Boolean) {
-        viewModelScope.launch {
+        scope.launch {
             if (!silent) updateStatus = "Checking…"
             try {
                 val info = withContext(Dispatchers.IO) { Updater.check(currentVersion().first) }
@@ -244,12 +587,9 @@ class AppState(app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) { if (!silent) updateStatus = "Could not check: ${e.message?.take(100)}" }
         }
     }
-
-    /** Downloads (once) and verifies the new APK, then opens Android's installer. */
     fun downloadAndInstall() {
         val info = update ?: return
-        val app = getApplication<Application>()
-        viewModelScope.launch {
+        scope.launch {
             try {
                 var f = updateFile
                 if (f == null || !f.exists()) {
@@ -271,100 +611,5 @@ class AppState(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    // ---- MCP ----
-    private fun persistMcp() { store.put("mcp", json.encodeToString(mcpServers.toList())) }
-    fun addMcp(name: String, url: String, token: String) { mcpServers += McpServer(UUID.randomUUID().toString(), name.trim().ifBlank { "server" }, url.trim(), token.trim()); persistMcp() }
-    fun removeMcp(id: String) { mcpServers.removeAll { it.id == id }; mcpClients.remove(id); persistMcp() }
-    fun testMcp(s: McpServer) = viewModelScope.launch {
-        mcpStatus[s.id] = "Connecting…"
-        mcpStatus[s.id] = try { val c = McpClient(s); val t = withContext(Dispatchers.IO) { c.listTools() }; mcpClients[s.id] = c; "OK · ${t.size} tools: " + t.take(5).joinToString { it.name } }
-        catch (e: Exception) { "Failed: ${e.message?.take(150)}" }
-    }
-
-    // ---- ADB ----
-    private fun adbKey(): KeyPair { store.get("adbkey")?.let { return AdbClient.decodeKey(it) }; val k = AdbClient.generateKey(); store.put("adbkey", AdbClient.encodeKey(k)); return k }
-    fun updateAdbTarget(hostPort: String?) { adbTarget = hostPort?.trim()?.takeIf { it.isNotBlank() }; if (adbTarget == null) store.remove("adbtarget") else store.put("adbtarget", adbTarget!!) }
-    fun adbShell(cmd: String): String {
-        val t = adbTarget ?: throw IllegalStateException("No ADB target. Use: adb connect <host>:<port>")
-        val host = t.substringBeforeLast(':'); val port = t.substringAfterLast(':').toIntOrNull() ?: 5555
-        return AdbClient(host, port, adbKey()).shell(cmd)
-    }
-    /** Handles `adb ...` typed in the terminal. */
-    private fun adbCommand(line: String): String {
-        val args = line.trim().removePrefix("adb").trim()
-        return when {
-            args.startsWith("connect ") -> { val t = args.removePrefix("connect ").trim().let { if (':' in it) it else "$it:5555" }; updateAdbTarget(t); val who = adbShell("getprop ro.product.model"); "connected to $t ($who)" }
-            args == "devices" -> adbTarget?.let { "List of devices attached\n$it\tdevice" } ?: "List of devices attached\n(none — use: adb connect host:port)"
-            args == "disconnect" -> { updateAdbTarget(null); "disconnected" }
-            args.startsWith("shell ") -> adbShell(args.removePrefix("shell ").trim())
-            args == "shell" -> "Interactive shell not supported; use: adb shell <command>"
-            else -> "Supported: adb connect <host:port>, adb devices, adb disconnect, adb shell <command>. (install/push/pull/USB/Wi-Fi pairing are not supported.)"
-        }
-    }
-
-    // ---- agent ----
-    private suspend fun buildExtras(ws: Workspace): List<ExtraTool> = withContext(Dispatchers.IO) {
-        val l = mutableListOf<ExtraTool>()
-        val sm = skills(); if (sm.enabled().isNotEmpty()) l += LoadSkillTool(sm)
-        val g = GitManager(ws.root); l += GitStatusTool(g); l += GitDiffTool(g); l += GitCommitTool(g)
-        adbTarget?.let { t -> l += AdbTool(t) { c -> adbShell(c) } }
-        mcpServers.filter { it.enabled }.forEach { s ->
-            try { val c = mcpClients.getOrPut(s.id) { McpClient(s) }; c.listTools().forEach { l += McpToolAdapter(c, s, it) } }
-            catch (e: Exception) { chat += ChatLine(ChatLine.Kind.ERROR, "MCP '${s.name}' unavailable: ${e.message?.take(120)}") }
-        }
-        l
-    }
-
-    fun send(text: String) {
-        val ws = workspace ?: run { notice = "Open a project first"; return }
-        if (accounts.isEmpty()) { notice = "Add an AI account first (Settings → Accounts)"; return }
-        if (running || text.isBlank()) return
-        val order = Router.order(accounts.toList(), activeAccountId, text, mode, routing)
-        chat += ChatLine(ChatLine.Kind.USER, text)
-        running = true
-        val mark = history.size
-        job = viewModelScope.launch {
-            try {
-                val provider = FallbackProvider(order, { chat += ChatLine(ChatLine.Kind.TOOL, "↪ $it") })
-                if (order.first().kind == ProviderKind.LOCAL_PHONE) ensureLocalRunning()?.let { chat += ChatLine(ChatLine.Kind.ERROR, it); return@launch }
-                chat += ChatLine(ChatLine.Kind.TOOL, "▸ using ${order.first().label} · ${order.first().model}")
-                val extras = buildExtras(ws)
-                val sm = skills()
-                AgentEngine(provider, ws, extras, sm.promptIndex()).run(history, text, mode, approve = { desc ->
-                    // file edits are auto-approved when "Auto-edit" is on (still undoable); deletes, commands, git, adb, MCP always ask
-                    if (autoEdit && (desc.startsWith("Create ") || desc.startsWith("Overwrite ") || desc.startsWith("Edit "))) return@run true
-                    val a = Approval(desc, CompletableDeferred()); approval = a
-                    try { a.result.await() } finally { approval = null }
-                }) { e ->
-                    chat += when (e) {
-                        is AgentEvent.Say -> ChatLine(ChatLine.Kind.AI, e.text)
-                        is AgentEvent.ToolStart -> ChatLine(ChatLine.Kind.TOOL, "▸ ${e.name} ${e.summary}")
-                        is AgentEvent.ToolEnd -> ChatLine(if (e.isError) ChatLine.Kind.ERROR else ChatLine.Kind.TOOL, e.output.take(600))
-                        is AgentEvent.Failed -> ChatLine(ChatLine.Kind.ERROR, e.message)
-                    }
-                    fsVersion++
-                }
-            } finally {
-                // never leave a dangling tool_use in the history that the API would reject next turn
-                if (history.lastOrNull() is Msg.Assistant && (history.last() as Msg.Assistant).toolCalls.isNotEmpty()) while (history.size > mark) history.removeAt(history.size - 1)
-                running = false; approval = null
-                withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { runCatching { SessionStore.save(ws.root, history, chat.map { StoredLine(it.kind.name, it.text) }) } }
-            }
-        }
-    }
-    fun stop() { job?.cancel(); approval?.result?.complete(false) }
-    fun answer(allow: Boolean) { approval?.result?.complete(allow) }
-    fun undo() { val ws = workspace ?: return; notice = ws.undoLast() ?: "Nothing to undo"; fsVersion++ }
-
-    // ---- terminal ----
-    fun runTerminal(cmd: String) {
-        val ws = workspace ?: run { notice = "Open a project first"; return }
-        terminal += "$ $cmd"
-        viewModelScope.launch {
-            terminal += withContext(Dispatchers.IO) {
-                runCatching { if (cmd.trim() == "adb" || cmd.trim().startsWith("adb ")) adbCommand(cmd) else ws.run(cmd, 120) }.getOrElse { "Error: ${it.message}" }
-            }
-            fsVersion++
-        }
-    }
+    init { bootstrap() }
 }

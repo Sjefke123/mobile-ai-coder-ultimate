@@ -8,7 +8,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
 import java.util.concurrent.TimeUnit
 
-data class LocalModelSpec(val id: String, val label: String, val repo: String, val fileName: String, val sizeMb: Int)
+data class LocalModelSpec(val id: String, val label: String, val repo: String, val fileName: String, val sizeMb: Int, val category: String = "Code", val minRamGb: Int = 4)
 
 object LocalModels {
     const val PORT = 8080
@@ -16,9 +16,13 @@ object LocalModels {
     const val HF_BASE = "https://huggingface.co"
 
     val all = listOf(
-        LocalModelSpec("q05", "Qwen2.5-Coder 0.5B (tiny)", "Qwen/Qwen2.5-Coder-0.5B-Instruct-GGUF", "qwen2.5-coder-0.5b-instruct-q4_k_m.gguf", 400),
-        LocalModelSpec("q15", "Qwen2.5-Coder 1.5B", "Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF", "qwen2.5-coder-1.5b-instruct-q4_k_m.gguf", 1000),
-        LocalModelSpec("q3", "Qwen2.5-Coder 3B", "Qwen/Qwen2.5-Coder-3B-Instruct-GGUF", "qwen2.5-coder-3b-instruct-q4_k_m.gguf", 2000),
+        LocalModelSpec("q05", "Qwen2.5-Coder 0.5B (tiny)", "Qwen/Qwen2.5-Coder-0.5B-Instruct-GGUF", "qwen2.5-coder-0.5b-instruct-q4_k_m.gguf", 400, "Code", 3),
+        LocalModelSpec("q15", "Qwen2.5-Coder 1.5B", "Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF", "qwen2.5-coder-1.5b-instruct-q4_k_m.gguf", 1000, "Code", 5),
+        LocalModelSpec("q3", "Qwen2.5-Coder 3B", "Qwen/Qwen2.5-Coder-3B-Instruct-GGUF", "qwen2.5-coder-3b-instruct-q4_k_m.gguf", 2000, "Code", 8),
+        LocalModelSpec("c15", "Qwen2.5 1.5B (chat)", "Qwen/Qwen2.5-1.5B-Instruct-GGUF", "qwen2.5-1.5b-instruct-q4_k_m.gguf", 1000, "Chat", 5),
+        LocalModelSpec("c3", "Qwen2.5 3B (chat)", "Qwen/Qwen2.5-3B-Instruct-GGUF", "qwen2.5-3b-instruct-q4_k_m.gguf", 2000, "Chat", 8),
+        LocalModelSpec("l1", "Llama 3.2 1B (chat)", "bartowski/Llama-3.2-1B-Instruct-GGUF", "Llama-3.2-1B-Instruct-Q4_K_M.gguf", 800, "Chat", 4),
+        LocalModelSpec("l3", "Llama 3.2 3B (chat)", "bartowski/Llama-3.2-3B-Instruct-GGUF", "Llama-3.2-3B-Instruct-Q4_K_M.gguf", 2000, "Chat", 8),
     )
 
     /** Biggest model that fits comfortably: total RAM >= 10 GB -> 3B, >= 4.5 GB -> 1.5B, otherwise 0.5B. */
@@ -85,11 +89,11 @@ class LocalServer(private val exe: File, private val port: Int = LocalModels.POR
         client.newCall(Request.Builder().url("http://127.0.0.1:$port/health").build()).execute().use { it.code == 200 }
     } catch (e: Exception) { false }
 
-    @Synchronized fun start(model: File, ctx: Int = 8192, threads: Int = 4) {
+    @Synchronized fun start(model: File, settings: LocalSettings = LocalSettings(), binary: File = exe) {
         stop()
-        require(exe.isFile) { "On-device models are not supported on this phone's CPU type" }
+        require(binary.isFile) { "On-device models are not supported on this phone's CPU type" }
         tail.clear()
-        val p = ProcessBuilder(exe.path, "-m", model.path, "--host", "127.0.0.1", "--port", port.toString(), "-c", ctx.toString(), "-t", threads.toString(), "--jinja", "--no-webui", "-np", "1")
+        val p = ProcessBuilder(listOf(binary.path) + settings.serverArgs(model, port))
             .redirectErrorStream(true).start()
         proc = p
         reader = Thread { p.inputStream.bufferedReader().forEachLine { l -> synchronized(tail) { tail.addLast(l); if (tail.size > 40) tail.removeFirst() } } }.apply { isDaemon = true; start() }
