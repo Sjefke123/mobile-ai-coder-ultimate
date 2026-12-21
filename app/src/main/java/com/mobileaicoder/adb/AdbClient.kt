@@ -2,8 +2,6 @@ package com.mobileaicoder.adb
 
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
-import java.io.InputStream
-import java.io.OutputStream
 import java.math.BigInteger
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -21,45 +19,58 @@ import java.util.Base64
 
 class AdbException(msg: String) : Exception(msg)
 
+/** A byte pipe to adbd: TCP socket or USB bulk endpoints. */
+interface AdbTransport : java.io.Closeable {
+    fun write(data: ByteArray)
+    fun readFully(n: Int): ByteArray
+}
+
+class TcpTransport(host: String, port: Int, timeoutMs: Int) : AdbTransport {
+    private val socket = Socket().apply { connect(InetSocketAddress(host, port), 8000); soTimeout = timeoutMs }
+    private val out = socket.getOutputStream()
+    private val inp = DataInputStream(socket.getInputStream())
+    override fun write(data: ByteArray) { out.write(data); out.flush() }
+    override fun readFully(n: Int) = ByteArray(n).also { inp.readFully(it) }
+    override fun close() = socket.close()
+}
+
 /**
- * Pure-Kotlin ADB client (wire protocol over TCP with RSA auth). Runs `shell:` commands on any adbd that listens on a TCP port
- * (`adb tcpip 5555`, emulators, TV boxes, Raspberry Pi, older Android wireless debugging).
- * NOT supported: Android 11+ "Wireless debugging" (needs TLS pairing), USB, file sync/install.
+ * Pure-Kotlin ADB client (wire protocol with RSA auth). Runs `shell:` commands on any adbd reachable through an [AdbTransport]:
+ * TCP (`adb tcpip 5555`, emulators, TV boxes, Raspberry Pi) or USB (this phone as host with an OTG cable).
+ * NOT supported: Android 11+ "Wireless debugging" pairing (needs TLS), file sync/install.
  */
-class AdbClient(private val host: String, private val port: Int, private val key: KeyPair, private val deviceName: String = "mobile-ai-coder") {
+class AdbClient(private val key: KeyPair, private val open: (timeoutMs: Int) -> AdbTransport, private val deviceName: String = "mobile-ai-coder") {
+    constructor(host: String, port: Int, key: KeyPair, deviceName: String = "mobile-ai-coder") : this(key, { t -> TcpTransport(host, port, t) }, deviceName)
 
     private class Pkt(val cmd: Int, val arg0: Int, val arg1: Int, val data: ByteArray)
 
-    private fun send(o: OutputStream, cmd: Int, a0: Int, a1: Int, data: ByteArray = ByteArray(0)) {
-        val b = ByteBuffer.allocate(24 + data.size).order(ByteOrder.LITTLE_ENDIAN)
-        b.putInt(cmd).putInt(a0).putInt(a1).putInt(data.size).putInt(data.sumOf { it.toInt() and 0xff }).putInt(cmd xor -1).put(data)
-        o.write(b.array()); o.flush()
+    private fun send(t: AdbTransport, cmd: Int, a0: Int, a1: Int, data: ByteArray = ByteArray(0)) {
+        val h = ByteBuffer.allocate(24).order(ByteOrder.LITTLE_ENDIAN)
+        h.putInt(cmd).putInt(a0).putInt(a1).putInt(data.size).putInt(data.sumOf { it.toInt() and 0xff }).putInt(cmd xor -1)
+        t.write(h.array()); if (data.isNotEmpty()) t.write(data)   // header and payload as separate transfers (required on USB)
     }
 
-    private fun read(i: DataInputStream): Pkt {
-        val h = ByteArray(24).also { i.readFully(it) }
-        val b = ByteBuffer.wrap(h).order(ByteOrder.LITTLE_ENDIAN)
+    private fun read(t: AdbTransport): Pkt {
+        val b = ByteBuffer.wrap(t.readFully(24)).order(ByteOrder.LITTLE_ENDIAN)
         val cmd = b.int; val a0 = b.int; val a1 = b.int; val len = b.int; b.int; val magic = b.int
         if (magic != cmd xor -1) throw AdbException("Corrupt ADB packet")
         if (len < 0 || len > 1 shl 20) throw AdbException("Bad ADB packet length")
-        return Pkt(cmd, a0, a1, ByteArray(len).also { i.readFully(it) })
+        return Pkt(cmd, a0, a1, if (len > 0) t.readFully(len) else ByteArray(0))
     }
 
     /** Connects (authenticating with our key), runs the shell command, returns its combined output. */
     fun shell(command: String, timeoutMs: Int = 30_000): String {
-        Socket().use { s ->
-            s.connect(InetSocketAddress(host, port), 8000); s.soTimeout = timeoutMs
-            val out = s.getOutputStream(); val inp = DataInputStream(s.getInputStream())
-            handshake(out, inp)
-            send(out, A_OPEN, 1, 0, "shell:$command\u0000".toByteArray())
+        open(timeoutMs).use { t ->
+            handshake(t)
+            send(t, A_OPEN, 1, 0, "shell:$command\u0000".toByteArray())
             val buf = ByteArrayOutputStream()
             var remote = 0
             while (true) {
-                val p = try { read(inp) } catch (e: java.net.SocketTimeoutException) { buf.write("\n[timeout]".toByteArray()); break }
+                val p = try { read(t) } catch (e: java.net.SocketTimeoutException) { buf.write("\n[timeout]".toByteArray()); break }
                 when (p.cmd) {
                     A_OKAY -> remote = p.arg0
-                    A_WRTE -> { buf.write(p.data); remote = p.arg0; send(out, A_OKAY, 1, remote); if (buf.size() > 200_000) break }
-                    A_CLSE -> { send(out, A_CLSE, 1, p.arg0); break }
+                    A_WRTE -> { buf.write(p.data); remote = p.arg0; send(t, A_OKAY, 1, remote); if (buf.size() > 200_000) break }
+                    A_CLSE -> { send(t, A_CLSE, 1, p.arg0); break }
                     else -> {}
                 }
             }
@@ -67,17 +78,17 @@ class AdbClient(private val host: String, private val port: Int, private val key
         }
     }
 
-    private fun handshake(out: OutputStream, inp: DataInputStream) {
-        send(out, A_CNXN, 0x01000001, 256 * 1024, "host::$deviceName\u0000".toByteArray())
+    private fun handshake(t: AdbTransport) {
+        send(t, A_CNXN, 0x01000001, 256 * 1024, "host::$deviceName\u0000".toByteArray())
         var sentKey = false
         repeat(6) {
-            val p = read(inp)
+            val p = read(t)
             when (p.cmd) {
                 A_CNXN -> return
                 A_AUTH -> {
                     if (p.arg0 != 1) throw AdbException("Unexpected AUTH type ${p.arg0}")
-                    if (!sentKey) { sentKey = true; send(out, A_AUTH, 2, 0, sign(p.data)) }
-                    else send(out, A_AUTH, 3, 0, publicKeyBlob(key))  // device shows "Allow USB/ADB debugging?" — user must accept
+                    if (!sentKey) { sentKey = true; send(t, A_AUTH, 2, 0, sign(p.data)) }
+                    else send(t, A_AUTH, 3, 0, publicKeyBlob(key))  // device shows "Allow USB/ADB debugging?" — user must accept
                 }
                 else -> throw AdbException("Unexpected reply to connect")
             }

@@ -36,11 +36,11 @@ import com.mobileaicoder.providers.ProviderKind
 import com.mobileaicoder.providers.TeamMode
 import com.mobileaicoder.providers.info
 
-private enum class Tab(val label: String) { CHAT("Chat"), FILES("Files"), MORE("More") }
+private enum class Tab(val label: String) { CHATS("Chats"), CODE("Code"), WEB("Web"), MORE("More") }
 
 @Composable
 fun AppRoot(s: AppState) {
-    var tab by remember { mutableStateOf(Tab.CHAT) }
+    var tab by remember { mutableStateOf(Tab.CHATS) }
     val snack = remember { SnackbarHostState() }
     LaunchedEffect(s.notice) { s.notice?.let { snack.showSnackbar(it); s.notice = null } }
 
@@ -52,7 +52,7 @@ fun AppRoot(s: AppState) {
                 Tab.entries.forEach { t ->
                     NavigationBarItem(
                         selected = tab == t, onClick = { tab = t },
-                        icon = { Icon(when (t) { Tab.CHAT -> Icons.Default.AutoAwesome; Tab.FILES -> Icons.Default.Code; Tab.MORE -> Icons.Default.MoreHoriz }, t.label) },
+                        icon = { Icon(when (t) { Tab.CHATS -> Icons.Default.AutoAwesome; Tab.CODE -> Icons.Default.Code; Tab.WEB -> Icons.Default.Language; Tab.MORE -> Icons.Default.MoreHoriz }, t.label) },
                         label = { Text(t.label, fontSize = 11.sp) },
                         colors = NavigationBarItemDefaults.colors(indicatorColor = MaterialTheme.colorScheme.secondaryContainer, selectedIconColor = MaterialTheme.colorScheme.primary, selectedTextColor = MaterialTheme.colorScheme.primary),
                     )
@@ -62,9 +62,10 @@ fun AppRoot(s: AppState) {
     ) { pad ->
         Box(Modifier.padding(pad).fillMaxSize().statusBarsPadding()) {
             when (tab) {
-                Tab.CHAT -> AgentScreen(s)
-                Tab.FILES -> FilesScreen(s)
-                Tab.MORE -> MoreScreen(s) { tab = Tab.CHAT }
+                Tab.CHATS -> AgentScreen(s, Session.Kind.CHAT)
+                Tab.CODE -> CodeScreen(s)
+                Tab.WEB -> WebScreen(s) { tab = Tab.CHATS }
+                Tab.MORE -> MoreScreen(s) { tab = Tab.CODE }
             }
         }
     }
@@ -204,11 +205,23 @@ private fun FileCard(s: AppState, sess: Session, rel: String, onLink: (String) -
     }
 }
 
+@Composable
+private fun CodeScreen(s: AppState) {
+    var view by remember { mutableIntStateOf(0) }
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FilterChip(view == 0, { view = 0 }, label = { Text("Chat with AI") })
+            FilterChip(view == 1, { view = 1 }, label = { Text("Files") })
+        }
+        Box(Modifier.weight(1f)) { if (view == 0) AgentScreen(s, Session.Kind.CODE) else FilesScreen(s) }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AgentScreen(s: AppState) {
+private fun AgentScreen(s: AppState, kind: Session.Kind) {
     if (s.accounts.isEmpty()) { SetupCard(s); return }
-    val sess = s.current
+    val sess = if (kind == Session.Kind.CHAT) s.currentChat else s.currentCode
     var input by remember { mutableStateOf("") }
     var menu by remember { mutableStateOf(false) }
     var personaMenu by remember { mutableStateOf(false) }
@@ -226,8 +239,6 @@ private fun AgentScreen(s: AppState) {
 
     Column(Modifier.fillMaxSize().imePadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            FilterChip(sess?.kind == Session.Kind.CODE, { s.projects.firstOrNull { it == s.currentProject }?.let { s.openProject(it) } ?: s.projects.firstOrNull()?.let { s.openProject(it) } }, label = { Text("Code") })
-            FilterChip(sess?.kind == Session.Kind.CHAT, { if (s.chats.isEmpty()) s.createChat() else s.openChat(s.chats.first()) }, label = { Text("Chats") })
             Box(Modifier.weight(1f)) {
                 TextButton(onClick = { menu = true }) { Text(sess?.let { if (it.kind == Session.Kind.CODE) it.name else it.title } ?: "Select", maxLines = 1, style = MaterialTheme.typography.titleSmall); Icon(Icons.Default.ArrowDropDown, null) }
                 DropdownMenu(menu, { menu = false }) {

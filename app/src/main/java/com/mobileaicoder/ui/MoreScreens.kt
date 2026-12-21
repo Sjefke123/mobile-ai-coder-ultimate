@@ -186,31 +186,52 @@ fun PersonasScreen(s: AppState) {
 
 @android.annotation.SuppressLint("SetJavaScriptEnabled")
 @Composable
-fun WebChatsScreen(s: AppState) {
+fun WebScreen(s: AppState, goChat: () -> Unit) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
-    val sites = listOf("Claude" to "https://claude.ai", "ChatGPT" to "https://chatgpt.com", "Gemini" to "https://gemini.google.com", "DeepSeek" to "https://chat.deepseek.com")
+    val sites = listOf("Claude" to "https://claude.ai", "ChatGPT" to "https://chatgpt.com", "Gemini" to "https://gemini.google.com", "DeepSeek" to "https://chat.deepseek.com", "Google" to "https://www.google.com")
     var site by remember { mutableIntStateOf(0) }
+    var progress by remember { mutableIntStateOf(100) }
+    var address by remember { mutableStateOf("") }
     val views = remember { mutableMapOf<Int, android.webkit.WebView>() }
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            sites.forEachIndexed { i, (n, _) -> FilterChip(site == i, { site = i }, label = { Text(n, fontSize = 12.sp) }) }
+        androidx.compose.foundation.lazy.LazyRow(Modifier.padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            items(sites.size) { i -> FilterChip(site == i, { site = i }, label = { Text(sites[i].first, fontSize = 12.sp) }) }
         }
         Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = { views[site]?.takeIf { it.canGoBack() }?.goBack() }) { Text("Back") }
-            TextButton(onClick = { views[site]?.reload() }) { Text("Reload") }
-            TextButton(onClick = { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(views[site]?.url ?: sites[site].second))) }) { Text("Open in browser") }
+            OutlinedTextField(address, { address = it }, singleLine = true, placeholder = { Text("Type an address or search", fontSize = 13.sp) }, modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Go, keyboardType = androidx.compose.ui.text.input.KeyboardType.Uri),
+                keyboardActions = androidx.compose.foundation.text.KeyboardActions(onGo = {
+                    val a = address.trim(); val url = if (a.startsWith("http")) a else if ('.' in a && ' ' !in a) "https://$a" else "https://www.google.com/search?q=" + android.net.Uri.encode(a)
+                    views[site]?.loadUrl(url)
+                }))
         }
-        Text("These are the normal websites, signed in by you, with their own limits. They are not connected to the app's own chats. If \"Sign in with Google\" is refused here (Google blocks it in embedded browsers), log in with e-mail or use Open in browser.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 12.dp))
+        Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = { views[site]?.takeIf { it.canGoBack() }?.goBack() }) { Text("Back") }
+            TextButton(onClick = { views[site]?.takeIf { it.canGoForward() }?.goForward() }) { Text("Forward") }
+            TextButton(onClick = { views[site]?.reload() }) { Text("Reload") }
+            TextButton(onClick = { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(views[site]?.url ?: sites[site].second))) }) { Text("Browser") }
+            TextButton(onClick = {
+                val v = views[site] ?: return@TextButton
+                v.evaluateJavascript("(function(){return document.body ? document.body.innerText : ''})()") { raw ->
+                    val text = runCatching { kotlinx.serialization.json.Json.parseToJsonElement(raw).let { (it as kotlinx.serialization.json.JsonPrimitive).content } }.getOrDefault("")
+                    if (text.isBlank()) s.notice = "This page has no readable text yet" else { s.askAboutPage(v.url ?: "", text); goChat() }
+                }
+            }) { Text("Ask AI") }
+        }
+        if (progress < 100) LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth())
         key(site) {
-            androidx.compose.ui.viewinterop.AndroidView(modifier = Modifier.fillMaxSize(), factory = { c ->
+            androidx.compose.ui.viewinterop.AndroidView(modifier = Modifier.weight(1f).fillMaxWidth(), factory = { c ->
                 views.getOrPut(site) {
                     android.webkit.WebView(c).apply {
                         settings.javaScriptEnabled = true; settings.domStorageEnabled = true
                         android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-                        webViewClient = android.webkit.WebViewClient(); loadUrl(sites[site].second)
+                        webViewClient = object : android.webkit.WebViewClient() { override fun onPageFinished(view: android.webkit.WebView, url: String?) { if (site == sites.indexOfFirst { it.second == views.entries.firstOrNull { e -> e.value == view }?.let { sites[it.key].second } }) address = url ?: "" } }
+                        webChromeClient = object : android.webkit.WebChromeClient() { override fun onProgressChanged(view: android.webkit.WebView, p: Int) { progress = p } }
+                        loadUrl(sites[site].second)
                     }
                 }.also { (it.parent as? android.view.ViewGroup)?.removeView(it) }
             })
         }
+        Text("Normal websites, signed in by you, with their own limits. \"Ask AI\" sends the text of the open page to your own AI in a new chat. Google may refuse \"Sign in with Google\" in an embedded browser; use e-mail login or Browser.", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp))
     }
 }

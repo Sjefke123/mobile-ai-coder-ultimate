@@ -15,9 +15,9 @@ No mock-ups, no dead buttons; limitations are documented instead of hidden.
 | Use Claude/ChatGPT *subscriptions* as the AI inside the app | **Declined**: no official API for consumer subscriptions; automating the websites would break their terms. Use API keys; use the Web chats tab to chat there directly |
 | In-app updates | Done |
 | Help text per provider | Done |
-| AI on the phone in one tap, no Termux | Done (bundled llama.cpp); GPU build not included (build blocked) |
+| AI on the phone in one tap, no Termux | Done (bundled llama.cpp) |
 | Choose models, import own .gguf, model library with RAM fit | Done |
-| Local AI speed/RAM settings (context, threads, batch, mlock, flash-attn, 8-bit cache, parallel chats), CPU build chosen per phone | Done; GPU toggle disabled until a Vulkan binary is shipped |
+| Local AI speed/RAM settings (context, threads, batch, mlock, flash-attn, 8-bit cache, parallel chats), CPU build chosen per phone | Done; GPU (Vulkan) build included since 0.7.0 — experimental, automatic CPU fallback |
 | Download and chats keep working in the background | Done (foreground service, process-wide state) |
 | Several chats/projects at the same time | Done (per-chat state, approvals and activity; local model serves N chats) |
 | Separate AI per task: code, chat, pictures, voice | Done (More → AI roles) |
@@ -27,11 +27,13 @@ No mock-ups, no dead buttons; limitations are documented instead of hidden.
 | Code and Chats as separate categories | Done |
 | Several AIs cooperating in one chat | Done (Team: draft → review, or ask everyone) |
 | Many more personas, own personas | Done (30+ built-in, custom ones, usable in chat and as agent advisers) |
-| ADB via Shizuku or something else | Done: Shizuku, root (su), network TCP |
+| ADB via Shizuku or something else; real terminal with suggestions; USB | Done: interactive ADB terminal (cwd, history, command suggestions, confirmation for risky commands) over Shizuku, root, network TCP or USB cable (OTG host) |
+| Organised UI: Chats as default tab, Code separate, grouped More menu, Web tab | Done in 0.7.0 (tabs: Chats / Code / Web / More; Files live inside Code) |
+| Fix error "invalid argument: --mlock" | Fixed: newer llama.cpp uses `--load-mode`; a test now checks every server flag against the list generated from the bundled llama.cpp source |
 | Give a direct download link / save / share whatever the AI makes | Done: Share sheet, Save, and a secret-gist link for text files |
 | Folder on the phone (not Downloads) where everything goes automatically | Done: `Documents/MobileAICoder/<project>/…`, pictures in `Pictures/MobileAICoder` (no permission needed). Working copies stay in private storage |
 
 ## Known gaps
-GPU/Vulkan for the local model; OAuth logins; Linux userland on the phone (Python/Node/Gradle); LSP; ADB Wi-Fi pairing without Shizuku; stdio MCP;
+OAuth logins; Linux userland on the phone (Python/Node/Gradle); LSP; ADB Wi-Fi pairing without Shizuku; stdio MCP;
 parallel multi-agent execution (specialists are read-only advisers); 32-bit ARM and x86 phones for the local model.
 Everything above was built and unit-tested on a PC; the app UI and the native model server have only been exercised by the owner's phone so far.

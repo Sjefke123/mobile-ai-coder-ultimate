@@ -174,7 +174,7 @@ class TeamAndPersonaTests {
     @Test fun localSettingsArgsAndBinaryChoice() {
         val args = LocalSettings(ctx = 4096, parallel = 2, threads = 3, mlock = true, kvQuant = true, gpu = false).serverArgs(java.io.File("/m.gguf"), 8080)
         assertEquals("8192", args[args.indexOf("-c") + 1]); assertEquals("2", args[args.indexOf("-np") + 1])
-        assertTrue("--mlock" in args && "-ctk" in args && "-fa" in args && "-ngl" !in args)
+        assertTrue("mmap+mlock" in args && "-ctk" in args && "-fa" in args && "-ngl" !in args)
         assertTrue("-ngl" in LocalSettings(gpu = true).serverArgs(java.io.File("/m"), 1))
         assertTrue(NativeBins.hasDotprod("Features\t: fp asimd evtstrm aes asimddp sha512")); assertFalse(NativeBins.hasDotprod("Features\t: fp asimd evtstrm aes"))
         val dir = java.io.File(System.getProperty("java.io.tmpdir"), "bins" + System.nanoTime()).also { it.mkdirs() }
@@ -206,5 +206,15 @@ class TeamAndPersonaTests {
         ws.write("index.html", "<h1>x</h1>"); AgentEngine(p, ws, contextHint = ws.contextSnapshot()).run(mutableListOf(), "hi", Mode.AGENT, { true }) { }
         assertTrue(sys.contains("index.html")); assertTrue(toolCount > 0)
         ws.writeBytes("images/a.png", png); assertEquals(4, ws.resolve("images/a.png").length().toInt())
+    }
+}
+
+
+class ServerFlagTests {
+    /** Every option we pass to the bundled llama-server must exist in the llama.cpp version it was built from (list generated from its source). */
+    @Test fun allServerFlagsAreSupportedByTheBundledBinary() {
+        val supported = javaClass.getResourceAsStream("/supported_flags.txt")!!.bufferedReader().readLines().toSet()
+        val combos = listOf(LocalSettings(), LocalSettings(mlock = true, flashAttn = true, kvQuant = true, gpu = true), LocalSettings.low(8), LocalSettings.fast(8))
+        combos.forEach { cfg -> cfg.serverArgs(java.io.File("/m.gguf"), 8080).filter { it.startsWith("-") }.forEach { assertTrue("llama-server does not know $it", it in supported) } }
     }
 }

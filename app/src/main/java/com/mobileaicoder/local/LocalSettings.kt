@@ -19,7 +19,7 @@ data class LocalSettings(
     fun serverArgs(model: File, port: Int): List<String> = buildList {
         addAll(listOf("-m", model.path, "--host", "127.0.0.1", "--port", port.toString(), "-c", (ctx * parallel).toString(),
             "-t", threads.toString(), "-b", batch.toString(), "-np", parallel.toString(), "--jinja", "--no-webui"))
-        if (mlock) add("--mlock")
+        if (mlock) addAll(listOf("-lm", "mmap+mlock"))   // newer llama.cpp replaced --mlock by --load-mode
         if (flashAttn || kvQuant) addAll(listOf("-fa", "on"))
         if (kvQuant) addAll(listOf("-ctk", "q8_0", "-ctv", "q8_0"))
         if (gpu) addAll(listOf("-ngl", "99"))

@@ -9,7 +9,7 @@ import rikka.shizuku.Shizuku
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
-enum class AdbMode(val label: String) { SHIZUKU("Shizuku (this phone)"), ROOT("Root (su)"), TCP("Network (TCP)") }
+enum class AdbMode(val label: String) { SHIZUKU("Shizuku"), ROOT("Root"), TCP("Network"), USB("USB cable") }
 
 /** Runs a shell command with elevated (adb/root) rights. Every backend returns the combined output. */
 interface ShellBackend {
@@ -71,4 +71,45 @@ class ShizukuBackend(private val context: Context) : ShellBackend {
     }
 
     override fun shell(cmd: String): String = ensureBound().exec(cmd)
+}
+
+
+/** ADB over a USB cable (this phone acts as USB host, e.g. with an OTG adapter) to another Android device. */
+class UsbTransport(private val conn: android.hardware.usb.UsbDeviceConnection, private val iface: android.hardware.usb.UsbInterface,
+                   private val epIn: android.hardware.usb.UsbEndpoint, private val epOut: android.hardware.usb.UsbEndpoint, private val timeoutMs: Int) : AdbTransport {
+    override fun write(data: ByteArray) {
+        var off = 0
+        while (off < data.size) {
+            val n = conn.bulkTransfer(epOut, data, off, minOf(16384, data.size - off), timeoutMs)
+            if (n < 0) throw java.io.IOException("USB write failed")
+            off += n
+        }
+    }
+    override fun readFully(n: Int): ByteArray {
+        val out = ByteArray(n); var got = 0
+        while (got < n) {
+            val r = conn.bulkTransfer(epIn, out, got, minOf(16384, n - got), timeoutMs)
+            if (r < 0) throw java.net.SocketTimeoutException("USB read timeout")
+            got += r
+        }
+        return out
+    }
+    override fun close() { runCatching { conn.releaseInterface(iface) }; runCatching { conn.close() } }
+
+    companion object {
+        /** Finds the ADB interface (class 0xff, subclass 0x42, protocol 1) of a USB device. */
+        fun findAdbInterface(dev: android.hardware.usb.UsbDevice): android.hardware.usb.UsbInterface? =
+            (0 until dev.interfaceCount).map { dev.getInterface(it) }.firstOrNull { it.interfaceClass == 0xff && it.interfaceSubclass == 0x42 && it.interfaceProtocol == 1 }
+
+        fun open(mgr: android.hardware.usb.UsbManager, dev: android.hardware.usb.UsbDevice, timeoutMs: Int): UsbTransport {
+            val iface = findAdbInterface(dev) ?: throw IllegalStateException("This USB device has no ADB interface (enable USB debugging on it)")
+            val eps = (0 until iface.endpointCount).map { iface.getEndpoint(it) }
+            val epIn = eps.firstOrNull { it.type == android.hardware.usb.UsbConstants.USB_ENDPOINT_XFER_BULK && it.direction == android.hardware.usb.UsbConstants.USB_DIR_IN }
+            val epOut = eps.firstOrNull { it.type == android.hardware.usb.UsbConstants.USB_ENDPOINT_XFER_BULK && it.direction == android.hardware.usb.UsbConstants.USB_DIR_OUT }
+            check(epIn != null && epOut != null) { "USB ADB endpoints not found" }
+            val conn = mgr.openDevice(dev) ?: throw IllegalStateException("Could not open the USB device (permission?)")
+            check(conn.claimInterface(iface, true)) { "Could not claim the USB ADB interface" }
+            return UsbTransport(conn, iface, epIn, epOut, timeoutMs)
+        }
+    }
 }

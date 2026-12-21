@@ -8,6 +8,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -18,16 +19,45 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
+private data class MoreItem(val id: String, val title: String, val hint: String)
+
 @Composable
-fun MoreScreen(s: AppState, goChat: () -> Unit) {
-    val names = listOf("Projects", "Accounts", "AI roles", "Local AI", "Images", "Personas", "Web chats", "Git", "Terminal", "ADB", "Skills", "MCP", "Routing", "About")
-    var t by remember { mutableIntStateOf(0) }
-    Column(Modifier.fillMaxSize()) {
-        ScrollableTabRow(t, edgePadding = 8.dp, containerColor = MaterialTheme.colorScheme.background, divider = {}) {
-            names.forEachIndexed { i, n -> Tab(t == i, { t = i }, text = { Text(n) }) }
+fun MoreScreen(s: AppState, goCode: () -> Unit) {
+    var page by remember { mutableStateOf<String?>(null) }
+    val groups = listOf(
+        "AI" to listOf(MoreItem("accounts", "Accounts", "Add keys, switch AI"), MoreItem("roles", "Which AI for what", "Code, chat, pictures, voice, team"), MoreItem("local", "Local AI", "Models on this phone, speed, memory, GPU"),
+            MoreItem("personas", "Personas", "30+ roles and your own"), MoreItem("routing", "Routing", "Automatic model choice and fallback")),
+        "Create" to listOf(MoreItem("images", "Pictures", "Make images with AI"), MoreItem("skills", "Skills", "Reusable instructions")),
+        "Developer" to listOf(MoreItem("projects", "Projects", "Create, import, export, share"), MoreItem("git", "Git", "Commit, pull, push"), MoreItem("terminal", "Terminal", "Phone shell"),
+            MoreItem("adb", "ADB terminal", "Shizuku, root, network, USB"), MoreItem("mcp", "MCP servers", "Extra tools for the agent")),
+        "App" to listOf(MoreItem("about", "About & updates", "Version, update, limits")),
+    )
+    val current = groups.flatMap { it.second }.firstOrNull { it.id == page }
+    if (current == null) {
+        LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            item { Text("More", style = MaterialTheme.typography.headlineSmall) }
+            groups.forEach { (g, items) ->
+                item { Text(g, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 10.dp)) }
+                items(items.size) { i ->
+                    val it = items[i]
+                    Card(onClick = { page = it.id }, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                        Column(Modifier.fillMaxWidth().padding(14.dp)) { Text(it.title, style = MaterialTheme.typography.titleMedium); Text(it.hint, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    }
+                }
+            }
+        }
+    } else Column(Modifier.fillMaxSize()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = { page = null }) { Icon(androidx.compose.material.icons.Icons.AutoMirrored.Filled.ArrowBack, "Back") }
+            Text(current.title, style = MaterialTheme.typography.titleMedium)
         }
         Box(Modifier.fillMaxSize()) {
-            when (t) { 0 -> ProjectsScreen(s, goChat); 1 -> AccountsScreen(s); 2 -> RolesScreen(s); 3 -> LocalAiScreen(s); 4 -> ImagesScreen(s); 5 -> PersonasScreen(s); 6 -> WebChatsScreen(s); 7 -> GitScreen(s); 8 -> TerminalScreen(s); 9 -> AdbScreen(s); 10 -> SkillsScreen(s); 11 -> McpScreen(s); 12 -> RoutingScreen(s); else -> AboutScreen(s) }
+            when (current.id) {
+                "accounts" -> AccountsScreen(s); "roles" -> RolesScreen(s); "local" -> LocalAiScreen(s); "personas" -> PersonasScreen(s); "routing" -> RoutingScreen(s)
+                "images" -> ImagesScreen(s); "skills" -> SkillsScreen(s)
+                "projects" -> ProjectsScreen(s) { page = null; goCode() }; "git" -> GitScreen(s); "terminal" -> TerminalScreen(s); "adb" -> AdbScreen(s); "mcp" -> McpScreen(s)
+                else -> AboutScreen(s)
+            }
         }
     }
 }
@@ -100,40 +130,92 @@ private fun TerminalScreen(s: AppState) {
     }
 }
 
+private val ADB_SUGGESTIONS = listOf(
+    "ls", "ls -la", "pwd", "cd /sdcard", "cd /data/local/tmp", "cat /proc/cpuinfo", "cat /proc/meminfo", "df -h", "free -m", "ps -A", "top -n 1 -b | head -20", "id", "whoami", "uname -a",
+    "getprop ro.product.model", "getprop ro.build.version.release", "getprop ro.product.manufacturer", "getprop | grep ro.build",
+    "pm list packages", "pm list packages -3", "pm list packages -s", "pm path ", "pm grant ", "pm revoke ", "pm clear ", "pm uninstall --user 0 ", "pm disable-user --user 0 ",
+    "am start -n ", "am start -a android.intent.action.VIEW -d https://", "am force-stop ", "am broadcast -a ", "monkey -p  1",
+    "dumpsys battery", "dumpsys meminfo", "dumpsys activity activities | grep mResumedActivity", "dumpsys package ", "dumpsys wifi | head -40", "dumpsys window displays | head -30", "dumpsys notification | head -40",
+    "settings get global ", "settings put global ", "settings get secure ", "settings put system screen_brightness 100", "settings list global",
+    "input tap 500 1000", "input swipe 500 1500 500 500", "input text hello", "input keyevent KEYCODE_HOME", "input keyevent KEYCODE_BACK", "input keyevent 26",
+    "screencap -p /sdcard/screen.png", "screenrecord --time-limit 10 /sdcard/rec.mp4", "wm size", "wm density", "svc wifi enable", "svc wifi disable", "svc data enable", "cmd wifi status",
+    "logcat -d -t 50", "logcat -d | grep -i error | tail -30", "ip addr", "ip route", "netstat -tuln", "ping -c 3 8.8.8.8", "cat /sdcard/", "cp ", "mv ", "mkdir ", "rm ", "touch ", "chmod ", "find /sdcard -name ", "grep -r ", "reboot",
+)
+private val DANGEROUS = Regex("(^|[;&| ])(rm\\s+-\\S*[rf]|reboot|shutdown|pm\\s+(uninstall|clear|disable)|dd\\s|mkfs|wipe|format|settings\\s+put|am\\s+force-stop|su\\b)")
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AdbScreen(s: AppState) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
+    var input by remember { mutableStateOf("") }
+    var danger by remember { mutableStateOf<String?>(null) }
+    var histIdx by remember { mutableIntStateOf(s.adbHistory.size) }
+    var showConn by remember { mutableStateOf(!s.adbReady()) }
     var target by remember { mutableStateOf(s.adbTarget ?: "") }
-    var cmd by remember { mutableStateOf("getprop ro.product.model") }
+    val list = rememberLazyListState()
     LaunchedEffect(Unit) { s.refreshAdbStatus() }
-    Column(Modifier.padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("ADB", style = MaterialTheme.typography.titleMedium)
-        Text("Run adb-level commands from the terminal (adb shell …) and let the agent use them (always with your approval). Pick how to connect:", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { com.mobileaicoder.adb.AdbMode.entries.forEach { m -> FilterChip(s.adbMode == m, { s.changeAdbMode(m) }, label = { Text(m.label, fontSize = 12.sp) }) } }
-        when (s.adbMode) {
-            com.mobileaicoder.adb.AdbMode.SHIZUKU -> {
-                Text("Shizuku gives this app adb rights on this same phone, no computer needed. Install the Shizuku app, start it once after each reboot (it can start itself using Wireless debugging), then allow it here.", fontSize = 13.sp)
-                Text(s.shizukuStatus, fontSize = 13.sp, color = MaterialTheme.colorScheme.primary)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { s.requestShizuku() }) { Text("Allow Shizuku") }
-                    OutlinedButton(onClick = { ctx.packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")?.let { ctx.startActivity(it) } ?: ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://shizuku.rikka.app/download/"))) }) { Text(if (s.shizukuInstalled()) "Open Shizuku" else "Get Shizuku") }
+    LaunchedEffect(s.adbLines.size) { if (s.adbLines.isNotEmpty()) list.animateScrollToItem(s.adbLines.size - 1) }
+    fun run(cmd: String) { if (!s.adbReady()) { s.notice = "Not connected yet: pick a connection above"; showConn = true; return }; if (DANGEROUS.containsMatchIn(cmd)) danger = cmd else { s.runAdbLine(cmd); input = ""; histIdx = s.adbHistory.size } }
+
+    Column(Modifier.fillMaxSize().imePadding().padding(horizontal = 12.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            com.mobileaicoder.adb.AdbMode.entries.forEach { m -> FilterChip(s.adbMode == m, { s.changeAdbMode(m); showConn = true }, label = { Text(m.label, fontSize = 12.sp) }) }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(if (s.adbReady()) "● ${s.adbLabel()}" else "○ not connected", fontSize = 12.sp, color = if (s.adbReady()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error, modifier = Modifier.weight(1f))
+            TextButton(onClick = { showConn = !showConn }) { Text(if (showConn) "Hide" else "Connection", fontSize = 12.sp) }
+            TextButton(onClick = { s.clearAdbScreen() }) { Text("Clear", fontSize = 12.sp) }
+        }
+        if (showConn) Column(Modifier.padding(bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            when (s.adbMode) {
+                com.mobileaicoder.adb.AdbMode.SHIZUKU -> {
+                    Text("Shizuku gives this app adb rights on this phone, no computer needed. Start Shizuku (it can start itself with Wireless debugging), then allow it here.", fontSize = 12.sp)
+                    Text(s.shizukuStatus, fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { s.requestShizuku() }) { Text("Allow Shizuku") }
+                        OutlinedButton(onClick = { ctx.packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")?.let { ctx.startActivity(it) } ?: ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://shizuku.rikka.app/download/"))) }) { Text(if (s.shizukuInstalled()) "Open Shizuku" else "Get Shizuku") }
+                        TextButton(onClick = { s.refreshAdbStatus() }) { Text("Refresh") }
+                    }
+                }
+                com.mobileaicoder.adb.AdbMode.ROOT -> Text(when (s.rootAvailable) { true -> "Root is available."; false -> "Root is not available on this phone."; null -> "Checking…" }, fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+                com.mobileaicoder.adb.AdbMode.TCP -> {
+                    Text("Another device that listens on a TCP port (emulator, TV box, Raspberry Pi, a phone after `adb tcpip 5555`). Accept the debugging prompt on it the first time.", fontSize = 12.sp)
+                    OutlinedTextField(target, { target = it }, label = { Text("host:port (e.g. 192.168.1.20:5555)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Button(onClick = { s.updateAdbTarget(if (':' in target) target else "$target:5555"); showConn = false }, enabled = target.isNotBlank()) { Text("Use this device") }
+                }
+                com.mobileaicoder.adb.AdbMode.USB -> {
+                    Text("Connect another Android device with a USB cable (OTG adapter), turn on USB debugging there, then pick it. Allow USB access here and accept the prompt on the other device.", fontSize = 12.sp)
+                    if (s.usbDevices.isEmpty()) Text("No USB devices found.", fontSize = 12.sp)
+                    s.usbDevices.forEach { d ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("${d.productName ?: d.deviceName}${if (s.hasAdbInterface(d)) " (ADB)" else " (no ADB interface)"}", fontSize = 13.sp, modifier = Modifier.weight(1f))
+                            TextButton(onClick = { s.selectUsb(d); showConn = false }, enabled = s.hasAdbInterface(d)) { Text(if (s.usbSelected == d.deviceName) "Selected" else "Use") }
+                        }
+                    }
                     TextButton(onClick = { s.refreshAdbStatus() }) { Text("Refresh") }
                 }
             }
-            com.mobileaicoder.adb.AdbMode.ROOT -> {
-                Text("Uses su if this phone is rooted (a root prompt will appear).", fontSize = 13.sp)
-                Text(when (s.rootAvailable) { true -> "Root is available."; false -> "Root not available on this phone."; null -> "Checking…" }, fontSize = 13.sp, color = MaterialTheme.colorScheme.primary)
-            }
-            com.mobileaicoder.adb.AdbMode.TCP -> {
-                Text("Talks the ADB protocol to another device that listens on a TCP port (emulator, TV box, Raspberry Pi, a phone with `adb tcpip 5555`). The first time, accept the debugging prompt on that device.", fontSize = 13.sp)
-                OutlinedTextField(target, { target = it }, label = { Text("host:port (e.g. 192.168.1.20:5555)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                Button(onClick = { s.updateAdbTarget(if (':' in target) target else "$target:5555") }, enabled = target.isNotBlank()) { Text("Save target") }
-            }
         }
-        Text(if (s.adbReady()) "Ready: ${s.adbLabel()}" else "Not ready yet.", fontSize = 12.sp)
-        OutlinedTextField(cmd, { cmd = it }, label = { Text("adb shell …") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        Button(onClick = { s.runTerminal("adb shell $cmd") }, enabled = s.adbReady() && cmd.isNotBlank()) { Text("Run") }
-        s.terminal.takeLast(8).forEach { Text(it, fontFamily = FontFamily.Monospace, fontSize = 12.sp) }
+        SelectionContainer(Modifier.weight(1f)) {
+            LazyColumn(state = list) { items(s.adbLines.toList()) { l -> Text(l, fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = if (l.endsWith(" $") || " $ " in l.take(80) && l.contains(":")) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface) } }
+        }
+        val hints = remember(input) {
+            if (input.isBlank()) ADB_SUGGESTIONS.take(12) else ADB_SUGGESTIONS.filter { it.startsWith(input, true) }.ifEmpty { ADB_SUGGESTIONS.filter { it.contains(input, true) } }.take(14)
+        }
+        androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(vertical = 4.dp)) { items(hints) { h -> AssistChip(onClick = { input = h }, label = { Text(h, fontFamily = FontFamily.Monospace, fontSize = 12.sp, maxLines = 1) }) } }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = { if (s.adbHistory.isNotEmpty()) { histIdx = (histIdx - 1).coerceAtLeast(0); input = s.adbHistory[histIdx] } }) { Icon(Icons.Default.KeyboardArrowUp, "Previous command") }
+            IconButton(onClick = { if (s.adbHistory.isNotEmpty()) { histIdx = (histIdx + 1).coerceAtMost(s.adbHistory.size); input = s.adbHistory.getOrElse(histIdx) { "" } } }) { Icon(Icons.Default.KeyboardArrowDown, "Next command") }
+            OutlinedTextField(input, { input = it }, singleLine = true, textStyle = androidx.compose.ui.text.TextStyle(fontFamily = FontFamily.Monospace, fontSize = 14.sp), placeholder = { Text("adb shell …") },
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Send, autoCorrectEnabled = false),
+                keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSend = { run(input) }), modifier = Modifier.weight(1f))
+            Spacer(Modifier.width(6.dp))
+            FilledIconButton(onClick = { run(input) }, enabled = input.isNotBlank() && !s.adbBusy) { Icon(Icons.Default.PlayArrow, "Run") }
+        }
+    }
+    danger?.let { c ->
+        AlertDialog(onDismissRequest = { danger = null }, title = { Text("Run this command?") }, text = { Text("$c\n\nThis can delete data, restart the device or change important settings.", fontFamily = FontFamily.Monospace, fontSize = 13.sp) },
+            confirmButton = { Button(onClick = { s.runAdbLine(c); danger = null; input = ""; histIdx = s.adbHistory.size }) { Text("Run") } }, dismissButton = { TextButton(onClick = { danger = null }) { Text("Cancel") } })
     }
 }
 

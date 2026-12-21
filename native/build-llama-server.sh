@@ -17,4 +17,7 @@ $NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip -o "$(dirname "$0")/..
 
 # Compatible build for phones without the dot-product extension (older ARMv8.0 CPUs):
 #   same cmake command with -march=armv8-a, output app/src/main/jniLibs/arm64-v8a/libllamaserver_base.so
-# A Vulkan (GPU) build needs shaderc/glslc sources from github and was not possible in the build sandbox: libllamaserver_vk.so is not shipped.
+# Vulkan (GPU) build -> libllamaserver_vk.so: add -DGGML_VULKAN=ON -DGGML_VULKAN_SHADERC_SOURCE_DIR=<shaderc checkout after utils/git-sync-deps>
+#   -DVulkan_GLSLC_EXECUTABLE=$NDK/shader-tools/linux-x86_64/glslc -DVulkan_INCLUDE_DIR=<Vulkan-Headers>/include
+#   -DVulkan_LIBRARY=$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/28/libvulkan.so
+# native/SUPPORTED_FLAGS.txt is generated from common/arg.cpp of the same commit; a unit test checks the app's server arguments against it.

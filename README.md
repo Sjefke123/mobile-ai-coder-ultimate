@@ -5,8 +5,10 @@
 An Android app that runs a tool-using AI coding agent directly on your phone — no computer needed.
 Kotlin + Jetpack Compose, warm Claude-style design (terracotta accent, light and dark).
 
-**Download (Android):** [mobile-ai-coder-v0.6.0.apk](https://github.com/Sjefke123/mobile-ai-coder-ultimate/raw/main/releases/mobile-ai-coder-v0.6.0.apk) — open it on your phone and allow "install unknown apps". (Debug-signed build.)
+**Download (Android):** [mobile-ai-coder-v0.7.0.apk](https://github.com/Sjefke123/mobile-ai-coder-ultimate/raw/main/releases/mobile-ai-coder-v0.7.0.apk) — open it on your phone and allow "install unknown apps". (Debug-signed build.)
 
+> **v0.7.0:** new layout (Chats default · Code with Files inside · Web · More as a grouped menu), real ADB terminal with suggestions (Shizuku / root / network / USB), GPU build of the local model (experimental, falls back to CPU), fix for the `--mlock` start error, “Ask AI” on any web page.
+>
 > **v0.6.0 — big update:** several chats at once (also in the background), Code and Chats, separate AI for code/chat/pictures/voice, pictures, voice, 30+ personas, team chats, live activity view, local-AI model library and speed/RAM settings, ADB via Shizuku/root/network, share/save/link for anything the AI makes, automatic folder `Documents/MobileAICoder`, Web chats tab. See [docs/SPEC.md](docs/SPEC.md) for what is done and what is not.
 >
 > **v0.5.0 — AI on your phone in one tap:** the app bundles llama.cpp (`libllamaserver.so`, arm64, CPU). Chat → *On phone* → *Install on-phone AI* downloads a Qwen2.5-Coder model sized to your RAM (0.5B / 1.5B / 3B), starts it and connects it — no Termux needed. **Not yet tested on a real phone** (the sandbox has no ARM device and no access to Hugging Face): the build, packaging, download/resume logic and process handling are unit-tested, but expect to report first-run issues. Needs a phone with ARMv8.2 dot-product (most phones since ~2018); CPU only.

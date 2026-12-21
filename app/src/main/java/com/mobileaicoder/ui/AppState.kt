@@ -100,7 +100,8 @@ class AppState(private val app: Application) {
     // ---- sessions ----
     private val sessions = HashMap<String, Session>()
     val sessionList = mutableStateListOf<Session>()
-    var current by mutableStateOf<Session?>(null)
+    var currentChat by mutableStateOf<Session?>(null)
+    var currentCode by mutableStateOf<Session?>(null)
     val projects = mutableStateListOf<String>()
     val chats = mutableStateListOf<String>()
     var currentProject by mutableStateOf<String?>(null)
@@ -118,6 +119,7 @@ class AppState(private val app: Application) {
     private val mcpClients = mutableMapOf<String, McpClient>()
 
     private fun bootstrap() {
+        androidx.core.content.ContextCompat.registerReceiver(app, usbReceiver, android.content.IntentFilter(usbAction), androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
         store.get("accounts")?.let { runCatching { accounts.addAll(json.decodeFromString<List<Account>>(it)) } }
         activeAccountId = store.get("active") ?: accounts.firstOrNull()?.id
         store.get("routing")?.split(",")?.let { if (it.size == 2) routing = RoutingConfig(it[0] == "1", it[1] == "1") }
@@ -134,6 +136,7 @@ class AppState(private val app: Application) {
         checkUpdate(silent = true)
         if (projects.isEmpty()) { File(projectsDir, "my-project").mkdirs(); refreshProjects() }
         openProject(store.get("lastproject")?.takeIf { it in projects } ?: projects.first())
+        chats.firstOrNull()?.let { openChat(it) } ?: createChat()
     }
 
     val activeAccount: Account? get() = accounts.firstOrNull { it.id == activeAccountId }
@@ -208,22 +211,23 @@ class AppState(private val app: Application) {
     fun openProject(name: String) {
         store.put("lastproject", name)
         if (currentProject != name) terminal.clear()
-        currentProject = name; current = sessionFor(Session.Kind.CODE, name); fsVersion++
+        currentProject = name; currentCode = sessionFor(Session.Kind.CODE, name); fsVersion++
     }
     fun createChat() {
         val name = "chat-" + SimpleDateFormat("yyMMdd-HHmmss", Locale.US).format(Date())
-        refreshChats(); chats.add(0, name); current = sessionFor(Session.Kind.CHAT, name)
+        refreshChats(); chats.add(0, name); currentChat = sessionFor(Session.Kind.CHAT, name)
     }
     fun chatTitle(name: String) = sessions["CHAT:$name"]?.title ?: Session.prettyName(name)
-    fun openChat(name: String) { current = sessionFor(Session.Kind.CHAT, name) }
+    fun openChat(name: String) { currentChat = sessionFor(Session.Kind.CHAT, name) }
     fun deleteProject(name: String) {
         sessions.remove("CODE:$name")?.let { it.job?.cancel(); sessionList.remove(it) }
         File(projectsDir, name).deleteRecursively(); if (currentProject == name) currentProject = null
         refreshProjects(); if (currentProject == null) projects.firstOrNull()?.let { openProject(it) } ?: run { File(projectsDir, "my-project").mkdirs(); refreshProjects(); openProject("my-project") }
     }
     fun deleteChat(name: String) {
-        sessions.remove("CHAT:$name")?.let { it.job?.cancel(); sessionList.remove(it); if (current == it) current = null }
+        sessions.remove("CHAT:$name")?.let { it.job?.cancel(); sessionList.remove(it); if (currentChat == it) currentChat = null }
         File(chatsDir, name).deleteRecursively(); refreshChats()
+        if (currentChat == null) chats.firstOrNull()?.let { openChat(it) } ?: createChat()
     }
     fun newSession(s: Session) { SessionStore.clear(s.dir); s.lines.clear(); s.history.clear(); s.activity.clear() }
     fun projectDir(name: String) = File(projectsDir, name)
@@ -271,6 +275,12 @@ class AppState(private val app: Application) {
         }
     }
 
+    /** Puts the text of a web page the user is looking at into a new chat and asks the AI about it. */
+    fun askAboutPage(url: String, pageText: String, question: String = "Summarize this web page and list the key points.") {
+        if (accounts.isEmpty()) { notice = "Add an AI account first"; return }
+        createChat(); currentChat?.let { send(it, "$question\n\nPage: $url\n\n${pageText.take(10_000)}") }
+    }
+
     // ---- git ----
     fun saveGitToken(t: String) { gitToken = t.trim(); store.put("gittoken", gitToken) }
     fun gitOp(block: (GitManager) -> String, onResult: (String) -> Unit) {
@@ -300,6 +310,7 @@ class AppState(private val app: Application) {
     var rootAvailable by mutableStateOf<Boolean?>(null)
     fun changeAdbMode(m: AdbMode) { adbMode = m; store.put("adbmode", m.name); refreshAdbStatus() }
     fun refreshAdbStatus() {
+        refreshUsb()
         shizukuStatus = shizuku.status()
         scope.launch { rootAvailable = withContext(Dispatchers.IO) { root.available() } }
     }
@@ -307,12 +318,56 @@ class AppState(private val app: Application) {
     fun shizukuInstalled() = shizuku.installed()
     private fun adbKey(): KeyPair { store.get("adbkey")?.let { return AdbClient.decodeKey(it) }; val k = AdbClient.generateKey(); store.put("adbkey", AdbClient.encodeKey(k)); return k }
     fun updateAdbTarget(hostPort: String?) { adbTarget = hostPort?.trim()?.takeIf { it.isNotBlank() }; if (adbTarget == null) store.remove("adbtarget") else store.put("adbtarget", adbTarget!!) }
-    fun adbReady(): Boolean = when (adbMode) { AdbMode.SHIZUKU -> shizuku.running() && shizuku.permitted(); AdbMode.ROOT -> rootAvailable == true; AdbMode.TCP -> adbTarget != null }
-    fun adbLabel(): String = if (adbMode == AdbMode.TCP) "network ${adbTarget}" else adbMode.label
+    private val usbManager = app.getSystemService(android.content.Context.USB_SERVICE) as android.hardware.usb.UsbManager
+    val usbDevices = mutableStateListOf<android.hardware.usb.UsbDevice>()
+    var usbSelected by mutableStateOf<String?>(null)
+    private val usbAction = "com.mobileaicoder.USB_PERMISSION"
+    private val usbReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(c: android.content.Context, i: android.content.Intent) {
+            refreshUsb()
+            if (i.getBooleanExtra(android.hardware.usb.UsbManager.EXTRA_PERMISSION_GRANTED, false)) i.getParcelableExtra<android.hardware.usb.UsbDevice>(android.hardware.usb.UsbManager.EXTRA_DEVICE)?.let { usbSelected = it.deviceName }
+        }
+    }
+    fun refreshUsb() { usbDevices.clear(); usbDevices.addAll(usbManager.deviceList.values.filter { com.mobileaicoder.adb.UsbTransport.findAdbInterface(it) != null || true }) }
+    fun hasAdbInterface(d: android.hardware.usb.UsbDevice) = com.mobileaicoder.adb.UsbTransport.findAdbInterface(d) != null
+    fun selectUsb(d: android.hardware.usb.UsbDevice) {
+        if (usbManager.hasPermission(d)) { usbSelected = d.deviceName; return }
+        val pi = android.app.PendingIntent.getBroadcast(app, 0, android.content.Intent(usbAction).setPackage(app.packageName), android.app.PendingIntent.FLAG_MUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT)
+        usbManager.requestPermission(d, pi)
+    }
+    fun adbReady(): Boolean = when (adbMode) {
+        AdbMode.SHIZUKU -> shizuku.running() && shizuku.permitted(); AdbMode.ROOT -> rootAvailable == true; AdbMode.TCP -> adbTarget != null
+        AdbMode.USB -> usbDevices.any { it.deviceName == usbSelected }
+    }
+    fun adbLabel(): String = when (adbMode) { AdbMode.TCP -> "network $adbTarget"; AdbMode.USB -> "USB ${usbDevices.firstOrNull { it.deviceName == usbSelected }?.productName ?: ""}".trim(); else -> adbMode.label }
+
+    // interactive ADB terminal
+    val adbLines = mutableStateListOf<String>()
+    val adbHistory = mutableListOf<String>()
+    var adbCwd by mutableStateOf("")
+    var adbBusy by mutableStateOf(false)
+    fun clearAdbScreen() { adbLines.clear() }
+    fun runAdbLine(cmd: String) {
+        val c = cmd.trim(); if (c.isEmpty() || adbBusy) return
+        if (c == "clear") { adbLines.clear(); return }
+        adbHistory.remove(c); adbHistory.add(c)
+        adbLines += "${adbPrompt()} $c"; adbBusy = true
+        scope.launch {
+            val script = (if (adbCwd.isNotBlank()) "cd '${adbCwd.replace("'", "'\\''")}' 2>/dev/null; " else "") + c + "\necho\necho __CWD__$(pwd)"
+            val out = withContext(Dispatchers.IO) { runCatching { adbShell(script) }.getOrElse { "Error: ${it.message}" } }
+            val lines = out.lines()
+            val marker = lines.indexOfLast { it.startsWith("__CWD__") }
+            if (marker >= 0) { adbCwd = lines[marker].removePrefix("__CWD__").trim(); adbLines += lines.take(marker).dropLastWhile { it.isBlank() } }
+            else adbLines += lines
+            adbBusy = false
+        }
+    }
+    fun adbPrompt() = "${adbLabel()}:${adbCwd.ifBlank { "~" }} $"
     fun adbShell(cmd: String): String = when (adbMode) {
         AdbMode.SHIZUKU -> shizuku.shell(cmd)
         AdbMode.ROOT -> root.shell(cmd)
         AdbMode.TCP -> { val t = adbTarget ?: throw IllegalStateException("No ADB target. Use: adb connect <host>:<port>"); AdbClient(t.substringBeforeLast(':'), t.substringAfterLast(':').toIntOrNull() ?: 5555, adbKey()).shell(cmd) }
+        AdbMode.USB -> { val d = usbDevices.firstOrNull { it.deviceName == usbSelected } ?: throw IllegalStateException("No USB device selected (More → ADB)"); AdbClient(adbKey(), { t -> com.mobileaicoder.adb.UsbTransport.open(usbManager, d, t) }).shell(cmd) }
     }
     private fun adbCommand(line: String): String {
         val args = line.trim().removePrefix("adb").trim()
