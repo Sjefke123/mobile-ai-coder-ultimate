@@ -1,7 +1,7 @@
 {
-  "versionCode": 15,
-  "versionName": "0.9.4",
-  "apkUrl": "https://github.com/Sjefke123/mobile-ai-coder-ultimate/raw/main/releases/mobile-ai-coder-v0.9.4.apk",
-  "sha256": "e756e95af4ce7ad5959c5dfab1861aa0feceba0829977b346f14d0e3bb5cbd4e",
-  "notes": "Microphone crash fixed, problems log, login chooser, network fallback."
+  "versionCode": 16,
+  "versionName": "0.9.5",
+  "apkUrl": "https://github.com/Sjefke123/mobile-ai-coder-ultimate/raw/main/releases/mobile-ai-coder-v0.9.5.apk",
+  "sha256": "021592e1f9e959c64db1088240d34317a6fa76e7a061af60246e6e80eba946ab",
+  "notes": "Web tab is now Login: only logins and keys."
 }
