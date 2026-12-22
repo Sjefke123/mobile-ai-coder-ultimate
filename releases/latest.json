@@ -1,7 +1,7 @@
 {
-  "versionCode": 16,
-  "versionName": "0.9.5",
-  "apkUrl": "https://github.com/Sjefke123/mobile-ai-coder-ultimate/raw/main/releases/mobile-ai-coder-v0.9.5.apk",
-  "sha256": "021592e1f9e959c64db1088240d34317a6fa76e7a061af60246e6e80eba946ab",
-  "notes": "Web tab is now Login: only logins and keys."
+  "versionCode": 17,
+  "versionName": "0.9.6",
+  "apkUrl": "https://github.com/Sjefke123/mobile-ai-coder-ultimate/raw/main/releases/mobile-ai-coder-v0.9.6.apk",
+  "sha256": "da743e348873762b0d9357eb147629439ac6d607e6acc23654505c856491ca6c",
+  "notes": "Login is easy to find from Chats; team only when two AIs are connected."
 }
