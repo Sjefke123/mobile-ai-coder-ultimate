@@ -12,6 +12,8 @@ No mock-ups, no dead buttons; limitations are documented instead of hidden.
 |---|---|
 | Simple: one-minute setup, few steps, 3 tabs | Done (Chat / Files / More, paste one key) |
 | Log in outside the app, then use everything inside | Done as OpenRouter browser login (PKCE; Google/GitHub/e-mail on openrouter.ai) → API key stored encrypted → many models in the app (pay per use, some free). Not possible for Claude/ChatGPT subscriptions (no official API for them) |
+| Errors can be seen later and sent to the developer | Done: More → Problems & reports (permanent log with app/phone version; share/copy/clear) |
+| Choose what to log in with | Done: login chooser (browser login via OpenRouter, Gemini, Claude, OpenAI, DeepSeek, Groq, Mistral, on-phone) |
 | Sign in with a Google account | Not possible as OAuth (needs a Google Cloud client owned by the publisher). Done as: free Gemini key from the user's Google account in one flow; **Web chats** tab for logging into the chat websites yourself |
 | Use Claude/ChatGPT *subscriptions* as the AI inside the app | **Declined**: no official API for consumer subscriptions; automating the websites would break their terms. Use API keys; use the Web chats tab to chat there directly |
 | In-app updates | Done |

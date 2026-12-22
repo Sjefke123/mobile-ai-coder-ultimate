@@ -62,7 +62,7 @@ class SkillManager(private val globalDir: File, private val projectDir: File?, p
         }
 
         fun httpGet(url: String): String {
-            val c = okhttp3.OkHttpClient()
+            val c = com.mobileaicoder.util.Net.client()
             c.newCall(Request.Builder().url(url).build()).execute().use { r ->
                 require(r.isSuccessful) { "HTTP ${r.code} fetching skill" }
                 return r.body!!.string().take(200_000)

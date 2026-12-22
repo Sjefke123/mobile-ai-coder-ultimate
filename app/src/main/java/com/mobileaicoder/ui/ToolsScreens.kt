@@ -30,7 +30,7 @@ fun MoreScreen(s: AppState, goCode: () -> Unit) {
         "Create" to listOf(MoreItem("images", "Pictures", "Make images with AI"), MoreItem("skills", "Skills", "Reusable instructions")),
         "Developer" to listOf(MoreItem("projects", "Projects", "Create, import, export, share"), MoreItem("git", "Git", "Commit, pull, push"), MoreItem("terminal", "Terminal", "Phone shell"),
             MoreItem("adb", "ADB terminal", "Shizuku, root, network, USB"), MoreItem("mcp", "MCP servers", "Extra tools for the agent")),
-        "App" to listOf(MoreItem("setup", "Setup & components", "Download what is missing, in one go"), MoreItem("about", "About & updates", "Version, update, limits")),
+        "App" to listOf(MoreItem("setup", "Setup & components", "Download what is missing, in one go"), MoreItem("problems", "Problems & reports", "See and send errors later"), MoreItem("about", "About & updates", "Version, update, limits")),
     )
     val current = groups.flatMap { it.second }.firstOrNull { it.id == page }
     if (current == null) {
@@ -56,7 +56,7 @@ fun MoreScreen(s: AppState, goCode: () -> Unit) {
                 "accounts" -> AccountsScreen(s); "roles" -> RolesScreen(s); "local" -> LocalAiScreen(s); "personas" -> PersonasScreen(s); "routing" -> RoutingScreen(s)
                 "images" -> ImagesScreen(s); "skills" -> SkillsScreen(s)
                 "projects" -> ProjectsScreen(s) { page = null; goCode() }; "git" -> GitScreen(s); "terminal" -> TerminalScreen(s); "adb" -> AdbScreen(s); "mcp" -> McpScreen(s)
-                "setup" -> SetupScreen(s)
+                "setup" -> SetupScreen(s); "problems" -> ProblemsScreen(s)
                 else -> AboutScreen(s)
             }
         }
@@ -174,7 +174,7 @@ private fun AdbScreen(s: AppState) {
                     Text(s.shizukuStatus, fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(onClick = { s.requestShizuku() }) { Text("Allow Shizuku") }
-                        OutlinedButton(onClick = { ctx.packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")?.let { ctx.startActivity(it) } ?: ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://shizuku.rikka.app/download/"))) }) { Text(if (s.shizukuInstalled()) "Open Shizuku" else "Get Shizuku") }
+                        OutlinedButton(onClick = { com.mobileaicoder.util.safeStart(ctx, ctx.packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api") ?: android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://shizuku.rikka.app/download/"))) { s.notice = it } }) { Text(if (s.shizukuInstalled()) "Open Shizuku" else "Get Shizuku") }
                         TextButton(onClick = { s.refreshAdbStatus() }) { Text("Refresh") }
                     }
                 }

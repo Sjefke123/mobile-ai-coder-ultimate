@@ -12,8 +12,8 @@ android {
         applicationId = "com.mobileaicoder.ultimate"
         minSdk = 26
         targetSdk = 35
-        versionCode = 13
-        versionName = "0.9.2"
+        versionCode = 15
+        versionName = "0.9.4"
     }
     // Fixed signing key so that in-app updates install over the previous version. This is the standard
     // public Android *debug* key: fine for sideloading/testing, replace with your own keystore before publishing.
@@ -54,6 +54,7 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("com.squareup.okhttp3:okhttp-dnsoverhttps:4.12.0")
     implementation("org.eclipse.jgit:org.eclipse.jgit:5.13.3.202401111512-r")
     implementation("org.slf4j:slf4j-nop:1.7.36")
     implementation("dev.rikka.shizuku:api:13.1.5")

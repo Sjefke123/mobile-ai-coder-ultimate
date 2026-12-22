@@ -16,7 +16,7 @@ object PageText {
     fun looksLikeUrl(s: String) = s.trim().let { (it.startsWith("http://") || it.startsWith("https://")) && ' ' !in it && '\n' !in it }
 
     /** Downloads a public web page and returns its text. Logged-in pages cannot be read this way (share the text instead). */
-    fun fetch(url: String, client: OkHttpClient = OkHttpClient.Builder().callTimeout(20, TimeUnit.SECONDS).build()): String =
+    fun fetch(url: String, client: OkHttpClient = Net.builder().callTimeout(20, TimeUnit.SECONDS).build()): String =
         client.newCall(Request.Builder().url(url).header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36").build()).execute().use { r ->
             require(r.isSuccessful) { "HTTP ${r.code}" }
             fromHtml(r.body!!.string().take(2_000_000))

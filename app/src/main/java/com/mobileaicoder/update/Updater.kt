@@ -23,7 +23,7 @@ object Updater {
     }
 
     /** Blocking. Returns the update if a newer version exists, otherwise null. */
-    fun check(currentCode: Int, client: OkHttpClient = OkHttpClient(), manifestUrl: String = MANIFEST_URL): UpdateInfo? {
+    fun check(currentCode: Int, client: OkHttpClient = com.mobileaicoder.util.Net.client(), manifestUrl: String = MANIFEST_URL): UpdateInfo? {
         client.newCall(Request.Builder().url(manifestUrl).header("Cache-Control", "no-cache").build()).execute().use { r ->
             require(r.isSuccessful) { "Update check failed (HTTP ${r.code})" }
             val info = parse(r.body!!.string())
@@ -32,7 +32,7 @@ object Updater {
     }
 
     /** Blocking. Streams the APK to [dest]; deletes it and throws if the checksum does not match. */
-    fun download(info: UpdateInfo, dest: File, client: OkHttpClient = OkHttpClient(), trustCheck: (String) -> Boolean = ::trusted, onProgress: (Int) -> Unit = {}) {
+    fun download(info: UpdateInfo, dest: File, client: OkHttpClient = com.mobileaicoder.util.Net.client(), trustCheck: (String) -> Boolean = ::trusted, onProgress: (Int) -> Unit = {}) {
         require(trustCheck(info.apkUrl)) { "Refusing to download from an untrusted address" }
         dest.parentFile?.mkdirs()
         val md = MessageDigest.getInstance("SHA-256")

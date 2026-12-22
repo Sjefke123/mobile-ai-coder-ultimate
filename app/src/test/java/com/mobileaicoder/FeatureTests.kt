@@ -349,3 +349,26 @@ class LoginTests {
         assertFalse(com.mobileaicoder.providers.TeamChat.isOk("- The year is wrong\n- Missing the second step"))
     }
 }
+
+class SafeStartTests {
+    @Test fun problemsTextIsBounded() {
+        // the permanent log keeps the newest 60 KB; entries are prepended (pure string logic mirrored here)
+        val entry = "[2026] title\n${"x".repeat(5000).take(3000)}\n\n"
+        assertTrue(((entry + "old").take(60_000)).startsWith("[2026] title"))
+    }
+}
+
+class DnsFallbackTests {
+    private val ok = listOf(java.net.InetAddress.getByAddress("example.org", byteArrayOf(93, 184.toByte(), 216.toByte(), 34)))
+    @Test fun usesFallbackOnlyWhenSystemDnsFails() {
+        var fallbackCalls = 0
+        val sys = { h: String -> throw java.net.UnknownHostException("Unable to resolve host \"$h\"") }
+        val viaFallback = com.mobileaicoder.util.Net.lookupWith("openrouter.ai", sys, listOf({ _ -> throw java.io.IOException("cf down") }, { _ -> fallbackCalls++; ok }))
+        assertEquals(ok, viaFallback); assertEquals(1, fallbackCalls)
+        var fb = 0
+        assertEquals(ok, com.mobileaicoder.util.Net.lookupWith("x", { ok }, listOf({ _ -> fb++; ok })))
+        assertEquals(0, fb)                                                     // a working system DNS is never bypassed
+        assertThrows(java.net.UnknownHostException::class.java) { com.mobileaicoder.util.Net.lookupWith("x", sys, listOf({ _ -> throw java.io.IOException("no") })) }
+        assertTrue(com.mobileaicoder.util.Net.explain("Unable to resolve host \"a\": No address associated with hostname").contains("DNS"))
+    }
+}

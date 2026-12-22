@@ -17,7 +17,7 @@ import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
-internal val http: OkHttpClient = OkHttpClient.Builder()
+internal val http: OkHttpClient = com.mobileaicoder.util.Net.builder()
     .connectTimeout(20, TimeUnit.SECONDS)
     .readTimeout(180, TimeUnit.SECONDS)
     .build()
@@ -33,7 +33,7 @@ internal suspend fun postJson(url: String, headers: Map<String, String>, body: S
         cont.invokeOnCancellation { call.cancel() }
         call.enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
-                if (cont.isActive) cont.resumeWithException(ProviderException("Network error: ${e.message}"))
+                if (cont.isActive) cont.resumeWithException(ProviderException("Network error: ${com.mobileaicoder.util.Net.explain(e.message)}"))
             }
             override fun onResponse(call: Call, response: Response) {
                 response.use {

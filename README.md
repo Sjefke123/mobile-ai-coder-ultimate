@@ -5,8 +5,10 @@
 An Android app that runs a tool-using AI coding agent directly on your phone — no computer needed.
 Kotlin + Jetpack Compose, warm Claude-style design (terracotta accent, light and dark).
 
-**Download (Android):** [mobile-ai-coder-v0.9.2.apk](https://github.com/Sjefke123/mobile-ai-coder-ultimate/raw/main/releases/mobile-ai-coder-v0.9.2.apk) — open it on your phone and allow "install unknown apps". (Debug-signed build.)
+**Download (Android):** [mobile-ai-coder-v0.9.4.apk](https://github.com/Sjefke123/mobile-ai-coder-ultimate/raw/main/releases/mobile-ai-coder-v0.9.4.apk) — open it on your phone and allow "install unknown apps". (Debug-signed build.)
 
+> **v0.9.4:** fixes the crash when tapping the microphone on a phone without speech recognition (and every other “open another app” call is now crash-proof); every crash/error is kept in More → Problems & reports so it can be viewed and sent later; network calls fall back to encrypted DNS when the phone cannot resolve a host (fixes “Unable to resolve host openrouter.ai”); a login chooser (OpenRouter browser login, Gemini, Claude, OpenAI, DeepSeek, Groq, Mistral, on-phone) on the first screen and in the Log in tab.
+>
 > **v0.9.2:** **Log in with the browser** (Web tab or first-run screen): official OpenRouter login (Google/GitHub/e-mail) gives the app a key automatically, then Claude/GPT/Gemini/DeepSeek/free models work in the app; pick the model per chat in the chat header. Team is faster: the best AI answers at once and a small AI only checks it (Quick check); choose team and model right in the chat. Not tested against the live OpenRouter service yet.
 >
 > **v0.9.1:** More → Setup & components finds what is missing (chat AI, code AI, picture AI for this phone) and installs the selected parts in one go, with size and Wi-Fi hint. The build now fails if the APK nears GitHub's 100 MB file limit (currently ~59 MB).

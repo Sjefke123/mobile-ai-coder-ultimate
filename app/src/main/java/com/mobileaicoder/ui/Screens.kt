@@ -79,10 +79,10 @@ fun AppRoot(s: AppState) {
         AlertDialog(
             onDismissRequest = { s.dismissCrash() }, title = { Text("The app closed unexpectedly last time") },
             text = { Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text("Sorry about that. This is what went wrong; sending it to the developer helps to fix it.", fontSize = 13.sp)
+                Text("Sorry about that. This is saved in More → Problems & reports, so you can look at it or send it later when you continue with the developer.", fontSize = 13.sp)
                 Spacer(Modifier.height(8.dp)); SelectionContainer { Text(report.take(3000), fontFamily = FontFamily.Monospace, fontSize = 11.sp) } } },
-            confirmButton = { Button(onClick = { ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, report), "Share report").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); s.dismissCrash() }) { Text("Share report") } },
-            dismissButton = { Row { TextButton(onClick = { clip.setText(AnnotatedString(report)); s.notice = "Copied" }) { Text("Copy") }; TextButton(onClick = { s.dismissCrash() }) { Text("Dismiss") } } },
+            confirmButton = { Button(onClick = { com.mobileaicoder.util.safeStart(ctx, Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, s.problemReport()), "Share report").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); s.dismissCrash() }) { Text("Share report") } },
+            dismissButton = { Row { TextButton(onClick = { clip.setText(AnnotatedString(s.problemReport())); s.notice = "Copied" }) { Text("Copy") }; TextButton(onClick = { s.dismissCrash() }) { Text("Later") } } },
         )
     }
     s.update?.let { u ->
@@ -178,37 +178,11 @@ fun LocalModelCard(s: AppState) {
 
 @Composable
 private fun SetupCard(s: AppState) {
-    val ctx = LocalContext.current
-    val clip = LocalClipboardManager.current
-    var kind by remember { mutableStateOf(ProviderKind.GEMINI) }
-    var key by remember { mutableStateOf("") }
-    var msg by remember { mutableStateOf("") }
-    var busy by remember { mutableStateOf(false) }
-    val (label, url) = when (kind) {
-        ProviderKind.ANTHROPIC -> "Claude" to "https://console.anthropic.com/settings/keys"
-        ProviderKind.OPENAI -> "OpenAI" to "https://platform.openai.com/api-keys"
-        else -> "Google Gemini (free)" to "https://aistudio.google.com/apikey"
-    }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Text("Welcome", style = MaterialTheme.typography.headlineSmall)
-        Text("Connect an AI in one minute. Pick one:", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(ProviderKind.GEMINI to "Google", ProviderKind.ANTHROPIC to "Claude", ProviderKind.OPENAI to "OpenAI", ProviderKind.LOCAL_PHONE to "On phone").forEach { (k, n) -> FilterChip(kind == k, { kind = k; msg = "" }, label = { Text(n) }) }
-        }
-        Text(kind.info, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (kind == ProviderKind.LOCAL_PHONE) LocalModelCard(s)
-        else {
-            Button(onClick = { s.loginWithOpenRouter() }, enabled = !s.loginBusy, modifier = Modifier.fillMaxWidth()) { Text(if (s.loginBusy) "Waiting for the browser…" else "Easiest: log in with Google/GitHub (no key needed)") }
-            if (s.loginStatus.isNotBlank()) Text(s.loginStatus, fontSize = 13.sp, color = MaterialTheme.colorScheme.primary)
-            Text("or use a key from one provider:", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            OutlinedButton(onClick = { openInBrowser(ctx, url) }) { Icon(Icons.AutoMirrored.Filled.OpenInNew, null); Spacer(Modifier.width(8.dp)); Text("Get a key — $label") }
-            val clipText = clip.getText()?.text.orEmpty()
-            if (com.mobileaicoder.providers.KeyCheck.looksLike(kind, clipText) && key != clipText.trim()) Button(onClick = { key = clipText.trim() }, modifier = Modifier.fillMaxWidth()) { Text("Use the key I just copied") }
-            OutlinedTextField(key, { key = it }, label = { Text("Paste key here") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            Button(onClick = { busy = true; msg = "Checking…"; s.quickConnect(kind, key) { m, _ -> msg = m; busy = false } }, enabled = key.length > 10 && !busy, modifier = Modifier.fillMaxWidth()) { Text("Connect") }
-        }
-        if (msg.isNotBlank()) Text(msg, color = if (msg.startsWith("Connected")) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
-        Text("More providers (OpenRouter, DeepSeek, Mistral, Groq, …): More → Accounts. Keys are stored encrypted on this phone.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Choose how you want to log in. Tap one:", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        LoginChooser(s)
+        Text("Keys are stored encrypted on this phone. More choices later: More → Accounts.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -259,6 +233,7 @@ private fun AgentScreen(s: AppState, kind: Session.Kind) {
         if (r.resultCode == Activity.RESULT_OK) r.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let { input = (input + " " + it).trim() }
     }
     val others = s.sessionList.count { it.running && it != sess }
+    val micCtx = LocalContext.current
 
     Column(Modifier.fillMaxSize().imePadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -347,7 +322,11 @@ private fun AgentScreen(s: AppState, kind: Session.Kind) {
             }
         }
         Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { mic.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)) }) { Icon(Icons.Default.Mic, "Speak") }
+            IconButton(onClick = {
+                val i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                if (i.resolveActivity(micCtx.packageManager) == null) s.notice = "No speech recognition on this phone. Install or enable Google's voice typing, or use the microphone key on your keyboard."
+                else try { mic.launch(i) } catch (e: Exception) { s.notice = "Speech input is not available: ${e.message?.take(80)}" }
+            }) { Icon(Icons.Default.Mic, "Speak") }
             OutlinedTextField(input, { input = it }, placeholder = { Text(if (sess?.kind == Session.Kind.CHAT) "Message…" else "Describe what to build or fix…") }, modifier = Modifier.weight(1f), maxLines = 5, shape = RoundedCornerShape(20.dp))
             Spacer(Modifier.width(8.dp))
             if (sess?.running == true) FilledIconButton(onClick = { s.stop(sess) }) { Icon(Icons.Default.Stop, "Stop") }

@@ -239,3 +239,23 @@ fun SetupScreen(s: AppState) {
         Text("Other add-ons (GPU for the chat model, more models) are in More → Local AI.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
+
+
+@Composable
+fun ProblemsScreen(s: AppState) {
+    val clip = androidx.compose.ui.platform.LocalClipboardManager.current
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(Unit) { s.refreshProblemLog() }
+    Column(Modifier.padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("Problems & reports", style = MaterialTheme.typography.titleMedium)
+        Text("Every crash and error is saved here, so you can look at it later and send it when you continue with the developer. It contains the app and phone version and the error text, never your keys or chats.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(com.mobileaicoder.CrashReporter.deviceInfo(ctx), fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { com.mobileaicoder.util.safeStart(ctx, android.content.Intent.createChooser(android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, s.problemReport()), "Send report")) { s.notice = it } }, enabled = s.problemLog.isNotBlank()) { Text("Share report") }
+            OutlinedButton(onClick = { clip.setText(androidx.compose.ui.text.AnnotatedString(s.problemReport())); s.notice = "Copied: paste it in your chat with the developer" }) { Text("Copy") }
+            TextButton(onClick = { s.clearProblemLog() }, enabled = s.problemLog.isNotBlank()) { Text("Clear") }
+        }
+        if (s.problemLog.isBlank()) Text("No problems recorded. 🎉", fontSize = 13.sp)
+        else androidx.compose.foundation.text.selection.SelectionContainer { Text(s.problemLog.take(12_000), fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, fontSize = 11.sp) }
+    }
+}

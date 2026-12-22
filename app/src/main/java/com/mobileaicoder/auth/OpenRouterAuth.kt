@@ -34,7 +34,7 @@ object OpenRouterAuth {
         "$base/auth?callback_url=${java.net.URLEncoder.encode(callback, "UTF-8")}&code_challenge=${pkce.challenge}&code_challenge_method=S256"
 
     /** Turns the one-time code into the user's API key. */
-    fun exchange(code: String, pkce: Pkce, client: OkHttpClient = OkHttpClient(), base: String = BASE): String {
+    fun exchange(code: String, pkce: Pkce, client: OkHttpClient = com.mobileaicoder.util.Net.client(), base: String = BASE): String {
         val body = """{"code":"$code","code_verifier":"${pkce.verifier}","code_challenge_method":"S256"}"""
         client.newCall(Request.Builder().url("$base/api/v1/auth/keys").post(body.toRequestBody("application/json".toMediaType())).build()).execute().use { r ->
             val text = r.body?.string().orEmpty()

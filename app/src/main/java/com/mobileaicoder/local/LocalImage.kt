@@ -29,7 +29,7 @@ object LocalImageModels {
     )
 
     /** Picks the right GGUF file of the repo at download time, so a renamed file does not break the download. */
-    fun resolveUrl(spec: ImageModelSpec, client: OkHttpClient = OkHttpClient(), base: String = LocalModels.HF_BASE): String {
+    fun resolveUrl(spec: ImageModelSpec, client: OkHttpClient = com.mobileaicoder.util.Net.client(), base: String = LocalModels.HF_BASE): String {
         val name = try {
             client.newCall(Request.Builder().url("$base/api/models/${spec.repo}").build()).execute().use { r ->
                 val files = kotlinx.serialization.json.Json.parseToJsonElement(r.body!!.string()).jsonObject["siblings"]!!.jsonArray.map { it.jsonObject["rfilename"]!!.jsonPrimitive.content }

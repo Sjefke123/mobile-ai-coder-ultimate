@@ -8,7 +8,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 
 /** Publishes one text file as a *secret* GitHub gist (anyone with the link can read it) and returns its direct raw link. */
 object GistPublisher {
-    fun publish(token: String, fileName: String, content: String, client: OkHttpClient = OkHttpClient(), apiBase: String = "https://api.github.com"): String {
+    fun publish(token: String, fileName: String, content: String, client: OkHttpClient = com.mobileaicoder.util.Net.client(), apiBase: String = "https://api.github.com"): String {
         require(token.isNotBlank()) { "Add a GitHub token first (More → Git)" }
         require(content.isNotEmpty()) { "The file is empty" }
         require(content.length <= 1_000_000) { "File too large for a gist (max 1 MB). Use Share instead." }

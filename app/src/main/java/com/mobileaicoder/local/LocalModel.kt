@@ -38,7 +38,7 @@ object LocalModels {
      * Asks Hugging Face which files the repo has and picks the single-file Q4_K_M quantisation, so a renamed file does not
      * break the download. Falls back to the expected name if the lookup fails.
      */
-    fun resolveUrl(spec: LocalModelSpec, client: OkHttpClient = OkHttpClient(), base: String = HF_BASE): String {
+    fun resolveUrl(spec: LocalModelSpec, client: OkHttpClient = com.mobileaicoder.util.Net.client(), base: String = HF_BASE): String {
         val name = try {
             client.newCall(Request.Builder().url("$base/api/models/${spec.repo}").build()).execute().use { r ->
                 val files = kotlinx.serialization.json.Json.parseToJsonElement(r.body!!.string()).jsonObject["siblings"]!!.jsonArray
@@ -53,7 +53,7 @@ object LocalModels {
 }
 
 /** Resumable model download (HTTP Range) with automatic retries. Writes to `<dest>.part` and renames when complete and valid. */
-class ModelDownloader(private val client: OkHttpClient = OkHttpClient.Builder().readTimeout(60, TimeUnit.SECONDS).build()) {
+class ModelDownloader(private val client: OkHttpClient = com.mobileaicoder.util.Net.builder().readTimeout(60, TimeUnit.SECONDS).build()) {
     /** [expectedBytes] (optional) is used to check free storage first. [retries] = extra attempts after a lost connection. */
     fun download(url: String, dest: File, expectedBytes: Long = 0, retries: Int = 0, onProgress: (done: Long, total: Long) -> Unit) {
         dest.parentFile?.mkdirs()

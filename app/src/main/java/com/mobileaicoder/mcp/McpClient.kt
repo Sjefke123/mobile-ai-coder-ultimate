@@ -15,7 +15,7 @@ data class McpTool(val name: String, val description: String, val schema: JsonOb
 class McpException(msg: String) : Exception(msg)
 
 /** Minimal MCP client for remote servers over Streamable HTTP (JSON or SSE replies): initialize, tools/list, tools/call. */
-class McpClient(private val server: McpServer, private val http: OkHttpClient = OkHttpClient.Builder().readTimeout(120, TimeUnit.SECONDS).build()) {
+class McpClient(private val server: McpServer, private val http: OkHttpClient = com.mobileaicoder.util.Net.builder().readTimeout(120, TimeUnit.SECONDS).build()) {
     private var sessionId: String? = null
     private var nextId = 1
     private var ready = false

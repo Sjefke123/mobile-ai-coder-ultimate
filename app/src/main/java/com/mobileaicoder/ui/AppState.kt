@@ -71,7 +71,7 @@ class Session(val kind: Kind, val name: String, val dir: File) {
 
 class AppState(private val app: Application) {
     /** An unexpected error in any background job becomes a message instead of closing the whole app. */
-    private val errorHandler = CoroutineExceptionHandler { _, e -> notice = "Error: ${e.message?.take(140) ?: e.javaClass.simpleName}" }
+    private val errorHandler = CoroutineExceptionHandler { _, e -> notice = "Error: ${e.message?.take(140) ?: e.javaClass.simpleName}"; logProblem("Unexpected error in a background job", e.stackTraceToString()) }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + errorHandler)
     private val store = SecureStore(app)
     private val json = Json { ignoreUnknownKeys = true }
@@ -119,6 +119,12 @@ class AppState(private val app: Application) {
     fun removePersona(id: String) { customPersonas.removeAll { it.id == id }; store.put("personas", json.encodeToString(customPersonas.toList())) }
     var crashReport by mutableStateOf<String?>(null)
     fun dismissCrash() { com.mobileaicoder.CrashReporter.clear(app); crashReport = null }
+    /** Keeps a permanent record that can be viewed and sent later (More → Problems & reports). */
+    fun logProblem(title: String, detail: String = "") { com.mobileaicoder.CrashReporter.record(app, title, detail) }
+    var problemLog by mutableStateOf("")
+    fun refreshProblemLog() { problemLog = com.mobileaicoder.CrashReporter.readLog(app) }
+    fun problemReport(): String = com.mobileaicoder.CrashReporter.fullReport(app)
+    fun clearProblemLog() { com.mobileaicoder.CrashReporter.clearLog(app); problemLog = "" }
     var notice by mutableStateOf<String?>(null)
     var fsVersion by mutableStateOf(0)
 
@@ -267,7 +273,7 @@ class AppState(private val app: Application) {
         try {
             val f = withContext(Dispatchers.IO) { File(app.cacheDir, "share/$name.zip").also { it.parentFile?.mkdirs(); it.outputStream().use { o -> ZipUtil.zip(File(projectsDir, name), o) }; Storage.saveToPhone(app, it, "", "$name.zip") } }
             notice = "Saved Documents/MobileAICoder/$name.zip"
-            app.startActivity(Storage.shareIntent(app, f))
+            com.mobileaicoder.util.safeStart(app, Storage.shareIntent(app, f)) { notice = it }
         } catch (e: Exception) { notice = "Could not create ZIP: ${e.message}" }
     }
     fun importZip(fileName: String, input: InputStream) = scope.launch(Dispatchers.IO) {
@@ -292,7 +298,7 @@ class AppState(private val app: Application) {
         val f = fileOf(s, rel) ?: run { notice = "File not found"; return }
         scope.launch(Dispatchers.IO) { notice = try { "Saved to " + Storage.saveToPhone(app, f, "${s.name}/${rel.substringBeforeLast('/', "")}", f.name) } catch (e: Exception) { "Save failed: ${e.message}" } }
     }
-    fun share(s: Session, rel: String) { fileOf(s, rel)?.let { app.startActivity(Storage.shareIntent(app, it)) } ?: run { notice = "File not found" } }
+    fun share(s: Session, rel: String) { fileOf(s, rel)?.let { com.mobileaicoder.util.safeStart(app, Storage.shareIntent(app, it)) { m -> notice = m } } ?: run { notice = "File not found" } }
     /** Uploads one text file as a secret gist and returns the direct link. */
     fun publishLink(s: Session, rel: String, onResult: (String?, String?) -> Unit) {
         val f = fileOf(s, rel) ?: return onResult(null, "File not found")
@@ -442,7 +448,7 @@ class AppState(private val app: Application) {
                 addAccount(Account("", "OpenRouter (logged in)", kind, kind.defaultBaseUrl, kind.defaultModel, key, Tier.STRONG)); activate(accounts.last().id)
                 loginStatus = "Logged in ✓ — you can now chat with many AIs. Pick a model under More → Accounts, or leave it automatic."
                 notice = "Logged in"
-            } catch (e: Exception) { loginStatus = "Login failed: ${e.message?.take(150)}" }
+            } catch (e: Exception) { loginStatus = "Login failed: ${com.mobileaicoder.util.Net.explain(e.message).take(200)}"; logProblem("Browser login failed", e.message.orEmpty()) }
             finally { loginBusy = false; server.close(); loginServer = null }
         }
     }
@@ -486,7 +492,7 @@ class AppState(private val app: Application) {
                     withContext(Dispatchers.IO) { ModelDownloader().download(LocalImageModels.resolveUrl(spec), f, expectedBytes = spec.sizeMb * 1_000_000L, retries = 3) { d, t -> if (t > 0) localImageProgress = (d * 100 / t).toInt() } }
                 }
                 useLocalImageAi(spec); localImageStatus = "Ready — ${spec.label} is now your Photo AI."
-            } catch (e: Exception) { localImageStatus = "Failed: ${e.message?.take(200)}" } finally { localImageBusy = false; localImageProgress = -1; refreshBackground() }
+            } catch (e: Exception) { localImageStatus = "Failed: ${e.message?.take(200)}"; logProblem("Picture model download failed (${spec.label})", e.stackTraceToString().take(1500)) } finally { localImageBusy = false; localImageProgress = -1; refreshBackground() }
         }
     }
     fun deleteImageModel(spec: ImageModelSpec) {
@@ -517,11 +523,11 @@ class AppState(private val app: Application) {
                 val saved = withContext(Dispatchers.IO) { if (autoSave) Storage.saveToPhone(app, f, "images", name) else null }
                 imageStatus = if (saved != null) "Done. Saved to $saved" else "Done."
                 lastImage = f
-            } catch (e: Exception) { imageStatus = "Failed: ${e.message?.take(200)}" } finally { imageBusy = false }
+            } catch (e: Exception) { imageStatus = "Failed: ${e.message?.take(200)}"; logProblem("Picture generation failed", e.message.orEmpty()) } finally { imageBusy = false }
         }
     }
     var lastImage: File? = null
-    fun shareLastImage() { lastImage?.let { app.startActivity(Storage.shareIntent(app, it)) } }
+    fun shareLastImage() { lastImage?.let { com.mobileaicoder.util.safeStart(app, Storage.shareIntent(app, it)) { m -> notice = m } } }
     fun saveImageToProject() {
         val f = lastImage ?: return; val ws = workspace ?: return
         runCatching { ws.writeBytes("images/${f.name}", f.readBytes()); fsVersion++; notice = "Saved to project: images/${f.name}" }.onFailure { notice = it.message }
@@ -632,7 +638,7 @@ class AppState(private val app: Application) {
                 val err = launchLocalServer(file)
                 if (err != null) { localStatus = err; return@launch }
                 ensureLocalAccount(); localStatus = "Ready — the AI now runs on this phone (${localBackendLabel})."
-            } catch (e: Exception) { localProgress = -1; localStatus = "Failed: ${e.message?.take(160)}" } finally { localBusy = false; localProgress = -1; refreshBackground() }
+            } catch (e: Exception) { localProgress = -1; localStatus = "Failed: ${e.message?.take(160)}"; logProblem("On-phone model install/start failed (${spec.label})", e.stackTraceToString().take(1500)) } finally { localBusy = false; localProgress = -1; refreshBackground() }
         }
     }
     fun importLocalModel(fileName: String, input: InputStream) = scope.launch {
@@ -785,14 +791,14 @@ class AppState(private val app: Application) {
                             if (e.name in setOf("write_file", "edit_file", "generate_image")) e.args["path"]?.jsonPrimitive?.content?.let { p -> s.changed += p } }
                         is AgentEvent.ToolEnd -> { s.lines += ChatLine(if (e.isError) ChatLine.Kind.ERROR else ChatLine.Kind.TOOL, e.output.take(600)); s.log(if (e.isError) "Tool failed" else "Tool done")
                             if (!e.isError && e.name in setOf("write_file", "edit_file", "generate_image")) s.changed.lastOrNull()?.let { p -> if (shown.add(p)) s.lines += ChatLine(ChatLine.Kind.FILE, p) } }
-                        is AgentEvent.Failed -> { s.lines += ChatLine(ChatLine.Kind.ERROR, e.message); s.log("Failed: ${e.message.take(80)}") }
+                        is AgentEvent.Failed -> { s.lines += ChatLine(ChatLine.Kind.ERROR, e.message); s.log("Failed: ${e.message.take(80)}"); logProblem("AI request failed (${aiLabel(s.kind, s)})", e.message) }
                     }
                     fsVersion++; refreshBackground()
                 }
                 if (speakAnswers && lastAnswer.isNotBlank()) speak(lastAnswer)
                 if (code && autoSave && s.changed.isNotEmpty()) autoExport(s, ws)
             } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { s.lines += ChatLine(ChatLine.Kind.ERROR, "Something went wrong: ${e.message?.take(200) ?: e.javaClass.simpleName}"); s.log("Error: ${e.message?.take(80)}") }
+            catch (e: Exception) { s.lines += ChatLine(ChatLine.Kind.ERROR, "Something went wrong: ${e.message?.take(200) ?: e.javaClass.simpleName}"); s.log("Error: ${e.message?.take(80)}"); logProblem("Chat error", e.stackTraceToString().take(1500)) }
             finally {
                 // never leave a dangling tool_use in the history that the API would reject next turn
                 if (s.history.lastOrNull() is Msg.Assistant && (s.history.last() as Msg.Assistant).toolCalls.isNotEmpty()) while (s.history.size > mark) s.history.removeAt(s.history.size - 1)
@@ -857,12 +863,12 @@ class AppState(private val app: Application) {
                 updateProgress = -1
                 if (!app.packageManager.canRequestPackageInstalls()) {
                     updateStatus = "Allow \"install unknown apps\" for Mobile AI Coder in the screen that opens, go back, then tap Install again."
-                    app.startActivity(android.content.Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, android.net.Uri.parse("package:${app.packageName}")).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                    com.mobileaicoder.util.safeStart(app, android.content.Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, android.net.Uri.parse("package:${app.packageName}")).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) { notice = it }
                     return@launch
                 }
                 val uri = androidx.core.content.FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", f)
-                app.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
-                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION))
+                com.mobileaicoder.util.safeStart(app, android.content.Intent(android.content.Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)) { updateStatus = it }
                 updateStatus = "Tap Install in the Android screen. Your projects and keys are kept."
             } catch (e: Exception) { updateProgress = -1; updateStatus = "Update failed: ${e.message?.take(150)}" }
         }

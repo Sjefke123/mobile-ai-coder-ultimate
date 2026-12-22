@@ -69,3 +69,17 @@ val ProviderKind.info: String get() = when (this) {
     ProviderKind.CUSTOM_OPENAI -> "Any server that speaks the OpenAI API (vLLM, LiteLLM, your own).\nHow: enter its base URL (ending in /v1), model name and key."
     ProviderKind.CUSTOM_ANTHROPIC -> "Any server that speaks the Anthropic API.\nHow: enter its base URL, model name and key."
 }
+
+/** The page where a user creates a key for this provider. */
+val ProviderKind.keyUrl: String get() = when (this) {
+    ProviderKind.GEMINI -> "https://aistudio.google.com/apikey"
+    ProviderKind.ANTHROPIC -> "https://console.anthropic.com/settings/keys"
+    ProviderKind.OPENAI -> "https://platform.openai.com/api-keys"
+    ProviderKind.DEEPSEEK -> "https://platform.deepseek.com/api_keys"
+    ProviderKind.GROQ -> "https://console.groq.com/keys"
+    ProviderKind.MISTRAL -> "https://console.mistral.ai/api-keys"
+    ProviderKind.OPENROUTER -> "https://openrouter.ai/keys"
+    ProviderKind.TOGETHER -> "https://api.together.ai/settings/api-keys"
+    ProviderKind.XAI -> "https://console.x.ai"
+    else -> ""
+}
