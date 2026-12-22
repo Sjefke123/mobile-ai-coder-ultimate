@@ -115,6 +115,7 @@ function paint() {
         h('span', { class: 'muted' }, 'All files are in: ' + S.home + '/projects/' + sess.name))); return; }
     kids.push(l.k === 'ai' ? h('div', { class: 'msg ai' }, markdown(l.t), h('button', { class: 'link copy', onclick: () => copyText(l.t) }, 'Copy')) : h('div', { class: 'msg ' + l.k }, l.k === 'user' ? markdown(l.t) : l.t));
   });
+  if (sess.partial) kids.push(h('div', { class: 'msg ai' }, markdown(sess.partial)));
   msgs.replaceChildren(...kids); if (nearBottom) msgs.scrollTop = msgs.scrollHeight;
   const st = $('#status'); if (st) st.replaceChildren(...(sess.running ? [h('div', { class: 'spin' }), sess.action || 'Working…'] : []));
   const b = $('#sendbtn'); if (b) { b.textContent = sess.running ? 'Stop' : 'Send'; b.onclick = sess.running ? stop : send; }
@@ -154,7 +155,7 @@ function renderLogin() {
   main.replaceChildren(h('div', { class: 'page' }, kids)); paintEngines(); if (!E.length) loadEngines(); paintLocal(); pollLocal();
 }
 let LM = null, localAll = false;
-async function installLocal(m) { try { await api('/api/local/install', { id: m.id }); } catch (e) { toast(e.message); } pollLocal(); }
+async function installLocal(m) { if (!m.fits && !confirm(m.label + ' is too big for this computer: it needs about ' + (m.ramMb / 1000).toFixed(1) + ' GB of memory and will be very slow or not start.\n\nDownload anyway?')) return; try { await api('/api/local/install', { id: m.id }); } catch (e) { toast(e.message); } pollLocal(); }
 async function chatWith(account) { tab = 'chats'; const s = await api('/api/session/create', { kind: 'chat' }); await api('/api/session/choose', { kind: 'chat', name: s.name, account, model: '' }); await refresh(); openSession('chat', s.name); }
 async function pollLocal() {
   let n; try { n = await api('/api/local'); } catch (e) { return; }
@@ -166,7 +167,7 @@ function paintLocal() {
   const box = $('#localai'); if (!box || !LM) return;
   if (!LM.supported) { box.replaceChildren(h('span', { class: 'muted' }, 'Not available for this kind of computer yet. Ollama (below) may work.')); return; }
   const rows = LM.models.filter(m => localAll || m.best || m.installed || m.status || m.error);
-  box.replaceChildren(...rows.map(m => h('div', { class: 'card' }, h('div', { class: 'row' }, h('strong', {}, m.label), h('span', { class: 'muted' }, (m.sizeMb / 1000).toFixed(1) + ' GB · for ' + (m.category === 'Code' ? 'code' : 'chatting')), m.best && h('span', { class: 'good' }, '★ Best for this computer'), !m.fits && h('span', { class: 'warn' }, 'Too big for this computer')),
+  box.replaceChildren(...rows.map(m => h('div', { class: 'card' }, h('div', { class: 'row' }, h('strong', {}, m.label), h('span', { class: 'muted' }, (m.sizeMb / 1000).toFixed(1) + ' GB disk · about ' + (m.ramMb / 1000).toFixed(1) + ' GB memory · for ' + (m.category === 'Code' ? 'code' : m.category === 'Chat' ? 'chatting' : 'your own use')), m.best && h('span', { class: 'good' }, '★ Best for this computer'), !m.fits && h('span', { class: 'warn' }, 'Too big for this computer')),
     m.status ? h('div', { class: 'row' }, h('div', { class: 'spin' }), h('span', {}, m.status), h('button', { class: 'link', onclick: () => api('/api/local/cancel', { id: m.id }).then(pollLocal) }, 'Stop'))
       : m.installed && m.account ? h('div', { class: 'row' }, h('span', { class: 'good' }, 'Ready ✓'), h('button', { class: 'primary', onclick: () => chatWith(m.account) }, 'Start a chat'), h('button', { class: 'link', onclick: async () => { if (!confirm('Delete ' + m.label + ' from this computer?')) return; await api('/api/local/delete', { id: m.id }); await refresh(); pollLocal(); } }, 'Delete'))
       : h('div', { class: 'row' }, h('button', { class: m.best ? 'primary' : 'ghost', onclick: () => installLocal(m) }, m.installed ? 'Use this AI' : 'Download')),

@@ -83,4 +83,31 @@ class NewFeatureTests {
     }
 
     @Test fun theSelfTestOfAGoodCopyPasses() { assertTrue(selfTest()) }
+
+    private fun sse(vararg words: String) = okhttp3.mockwebserver.MockResponse().setHeader("Content-Type", "text/event-stream")
+        .setBody(words.joinToString("") { "data: {\"choices\":[{\"delta\":{\"content\":\"$it\"}}]}\n\n" } + "data: [DONE]\n\n")
+
+    @Test fun aChatAnswerArrivesInPiecesAndErrorsStillExplainThemselves() {
+        val m = okhttp3.mockwebserver.MockWebServer(); m.start()
+        val a = com.mobileaicoder.providers.Account("1", "t", com.mobileaicoder.providers.ProviderKind.OPENAI, m.url("/v1").toString(), "x", "k")
+        val normal = com.mobileaicoder.providers.OpenAiCompatProvider(a.baseUrl, "k", "x"); val seen = mutableListOf<String>()
+        m.enqueue(sse("Hel", "lo"))
+        val r = kotlinx.coroutines.runBlocking { StreamingChat(a, normal) { seen += it }.chat("", listOf(com.mobileaicoder.providers.Msg.User("hi")), emptyList()) }
+        assertEquals("Hello", r.text); assertEquals(listOf("Hel", "Hello", ""), seen)
+        assertTrue(m.takeRequest().body.readUtf8().contains("\"stream\":true"))
+        repeat(2) { m.enqueue(okhttp3.mockwebserver.MockResponse().setResponseCode(402)) }
+        val e = assertThrows(com.mobileaicoder.providers.ProviderException::class.java) { kotlinx.coroutines.runBlocking { StreamingChat(a, normal) {}.chat("", listOf(com.mobileaicoder.providers.Msg.User("hi")), emptyList()) } }
+        assertEquals(402, e.httpStatus); m.shutdown()
+    }
+
+    @Test fun claudeWordsAreRecognisedWhileItWrites() {
+        assertEquals("Hi", Engines.partialText("""{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Hi"}}}"""))
+        assertNull(Engines.partialText("""{"type":"assistant","message":{"content":[{"type":"text","text":"text_delta"}]}}"""))
+    }
+
+    @Test fun onlyOldHalfDownloadsAreRemoved() {
+        val l = LocalAi(tmp.newFolder()); l.modelsDir.mkdirs()
+        val part = File(l.modelsDir, "m.gguf.part").apply { writeText("x") }
+        l.cleanOld(); assertTrue(part.exists()); l.cleanOld(System.currentTimeMillis() + 20L * 24 * 3600_000); assertFalse(part.exists())
+    }
 }

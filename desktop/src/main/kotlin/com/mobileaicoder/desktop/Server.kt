@@ -68,7 +68,7 @@ class DServer(private val state: DState, val token: String = newToken(), port: I
     private fun sessionOf(b: JsonObject) = state.session(b.str("kind") ?: "chat", b.str("name") ?: error("name missing"))
 
     private fun sessionJson(s: DSession) = buildJsonObject {
-        put("kind", s.kind); put("name", s.name); put("title", s.title); put("running", s.running); put("action", s.action)
+        put("kind", s.kind); put("name", s.name); put("title", s.title); put("running", s.running); put("action", s.action); put("partial", s.partial)
         put("engine", s.engine); put("accountOverride", s.accountOverride); put("modelOverride", s.modelOverride)
         putJsonArray("lines") { s.lines.toList().forEach { l -> addJsonObject { put("k", l.kind); put("t", l.text) } } }
         s.approval?.let { a -> putJsonObject("approval") { put("id", a.id); put("description", a.description) } }
@@ -197,7 +197,7 @@ class DServer(private val state: DState, val token: String = newToken(), port: I
             "POST /api/media/folder" -> { state.media.dir.mkdirs(); Launcher.openFolder(state.media.dir); json(ex, buildJsonObject { put("path", state.media.dir.path) }) }
             "GET /api/media/file" -> { val f = state.media.file(q["name"].orEmpty()); send(ex, 200, state.media.type(f.name)!!, f.readBytes(), if (q["download"] == "1") mapOf("Content-Disposition" to "attachment; filename=\"${f.name}\"") else emptyMap()) }
             "GET /api/local" -> json(ex, buildJsonObject { put("supported", state.local.supported); put("ramGb", Math.round(state.local.ram / 1e9)); putJsonArray("models") { state.local.rows().forEach { r -> addJsonObject {
-                put("id", r.spec.id); put("label", r.spec.label); put("sizeMb", r.spec.sizeMb); put("category", r.spec.category); put("installed", r.installed); put("status", r.status); put("error", r.error); put("fits", r.fits); put("best", r.best); put("account", state.cfg().accounts.firstOrNull { it.kind == ProviderKind.LOCAL_PHONE && it.model == r.spec.id }?.id) } } } })
+                put("id", r.spec.id); put("label", r.spec.label); put("sizeMb", r.spec.sizeMb); put("category", r.spec.category); put("installed", r.installed); put("status", r.status); put("error", r.error); put("fits", r.fits); put("best", r.best); put("ramMb", state.local.settings().estimateRamMb(r.spec.sizeMb)); put("account", state.cfg().accounts.firstOrNull { it.kind == ProviderKind.LOCAL_PHONE && it.model == r.spec.id }?.id) } } } })
             "POST /api/local/install" -> { state.local.install(body(ex).str("id").orEmpty()); json(ex, buildJsonObject { put("ok", true) }) }
             "POST /api/local/cancel" -> { state.local.cancel(body(ex).str("id").orEmpty()); json(ex, buildJsonObject { put("ok", true) }) }
             "POST /api/local/delete" -> { val id = body(ex).str("id").orEmpty(); state.local.remove(id); state.removeWhere { it.kind == ProviderKind.LOCAL_PHONE && it.model == id }; json(ex, buildJsonObject { put("ok", true) }) }

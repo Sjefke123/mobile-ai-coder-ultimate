@@ -35,6 +35,7 @@ class DSession(val kind: String, val name: String, val dir: File) {
     @Volatile var job: Job? = null
     @Volatile var process: Process? = null
     @Volatile var engine: String = "builtin"
+    @Volatile var partial: String = ""   // the answer while it is still being written
     fun engineFile() = File(dir, ".mobileaicoder/engine.txt")
     val title: String get() = lines.firstOrNull { it.kind == "user" }?.text?.take(40) ?: prettyName(name)
     fun log(t: String) { activity += SimpleDateFormat("HH:mm:ss", Locale.US).format(Date()) + "  " + t; while (activity.size > 300) activity.removeAt(0) }
@@ -165,7 +166,7 @@ class DState(
             val mark = s.history.size
             try {
                 backupBeforeAi(s)
-                val provider = FallbackProvider(order, onSwitch = { m -> s.log(m); if (s.kind == "code") s.lines += Line("tool", "↪ $m") }, onFail = { a, e -> markUnavailable(a, e) }, prepare = { a -> if (a.kind == ProviderKind.LOCAL_PHONE) s.action = "Thinking… (the first answer takes longer)" }, make = ::real)
+                val provider = FallbackProvider(order, onSwitch = { m -> s.log(m); if (s.kind == "code") s.lines += Line("tool", "↪ $m") }, onFail = { a, e -> markUnavailable(a, e) }, prepare = { a -> if (a.kind == ProviderKind.LOCAL_PHONE) s.action = "Thinking… (the first answer takes longer)" }, make = { a -> if (s.kind != "chat") real(a) else { val ready = if (a.kind == ProviderKind.LOCAL_PHONE) local.ready(a) else a; val p = providerFor(ready); if (p is OpenAiCompatProvider) StreamingChat(ready, p) { s.partial = it } else p } })
                 val code = s.kind == "code"
                 val ws = Workspace(s.dir)
                 val git = GitManager(ws.root)
@@ -233,7 +234,9 @@ class DState(
                 val plain = StringBuilder()
                 p.inputStream.bufferedReader().forEachLine { line ->
                     if (e.id == "claude") {
-                        val r = Engines.parseClaude(line, s.dir)
+                        val piece = Engines.partialText(line)
+                        if (piece != null) { s.partial += piece; return@forEachLine }
+                        val r = Engines.parseClaude(line, s.dir); if (r.lines.isNotEmpty()) s.partial = ""
                         r.lines.forEach { s.lines += it; produced = true; if (it.kind == "tool") { s.action = it.text.removePrefix("▸ ").take(60); s.log("Tool: " + it.text.removePrefix("▸ ").take(50)) } }
                         s.changed += r.changed
                     } else if (line.isNotBlank() || plain.isNotEmpty()) plain.appendLine(line)
@@ -253,7 +256,7 @@ class DState(
                 }
             } catch (ex: CancellationException) { throw ex }
             catch (ex: Exception) { s.lines += Line("error", "Could not start ${e.label}: ${ex.message}") }
-            finally { s.process = null; s.running = false; s.action = ""; runCatching { SessionStore.save(s.dir, s.history, s.lines.map { StoredLine(it.kind, it.text) }) } }
+            finally { s.process = null; s.running = false; s.action = ""; s.partial = ""; runCatching { SessionStore.save(s.dir, s.history, s.lines.map { StoredLine(it.kind, it.text) }) } }
         }
     }
 

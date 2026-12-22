@@ -54,7 +54,7 @@ object Engines {
     /** Arguments for one question. Claude gets its answer as a stream of JSON lines so the app can show each step. */
     fun runArgs(e: Engine, autoEdit: Boolean, plan: Boolean, continueChat: Boolean, chat: Boolean = false): List<String> = when (e.id) {
         "claude" -> buildList {
-            addAll(listOf("-p", "--output-format", "stream-json", "--verbose", "--permission-mode", if (chat) "default" else if (plan || !autoEdit) "plan" else "acceptEdits"))
+            addAll(listOf("-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--permission-mode", if (chat) "default" else if (plan || !autoEdit) "plan" else "acceptEdits"))
             if (continueChat) add("--continue")
             if (chat) addAll(listOf("--tools", "WebSearch", "--allowedTools", "WebSearch", "--strict-mcp-config"))   // a plain chat: it may look things up, but not touch files or run commands
         }
@@ -68,6 +68,12 @@ object Engines {
     class Parsed(val lines: List<Line>, val changed: List<String> = emptyList())
 
     private fun JsonObject.str(k: String) = this[k]?.jsonPrimitive?.contentOrNull
+
+    /** The next few words of an answer that is still being written, or null when the line is something else. */
+    fun partialText(line: String): String? {
+        if ("text_delta" !in line) return null
+        return runCatching { val o = Json.parseToJsonElement(line).jsonObject; if (o.str("type") != "stream_event") null else o["event"]!!.jsonObject["delta"]!!.jsonObject.str("text") }.getOrNull()
+    }
 
     /** One line of Claude Code's stream-json output → what to show. Unknown lines are ignored, never shown as noise. */
     fun parseClaude(line: String, root: File): Parsed {

@@ -34,6 +34,8 @@ class LocalAi(
         val s = settings().copy(ctx = ctx.coerceIn(1024, 65536), threads = threads.coerceIn(1, Runtime.getRuntime().availableProcessors()), gpu = gpu)
         base.mkdirs(); settingsFile.writeText(json.encodeToString(LocalSettings.serializer(), s)); stop()
     }
+    /** Half downloads nobody has touched for two weeks are only taking up space. */
+    fun cleanOld(now: Long = System.currentTimeMillis()) { partialFiles().filter { now - it.lastModified() > 14L * 24 * 3600_000 }.forEach { it.delete(); note("Removed an old half download: " + it.name) } }
     private fun note(text: String) { runCatching { history.appendText(java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US).format(java.util.Date()) + "  " + text + "\n") } }
     fun history(): List<String> = history.takeIf { it.isFile }?.readLines()?.takeLast(30)?.reversed().orEmpty()
 
@@ -114,8 +116,12 @@ class LocalAi(
                 program { b.text = it; if (b.stop) throw Stopped() }
                 if (!installed(s)) {
                     b.text = "Looking for the model…"
+                    var since = System.currentTimeMillis(); var from = -1L; var speed = ""
                     ModelDownloader().download(LocalModels.resolveUrl(s, base = hf), fileOf(s), s.sizeMb * 1_000_000L, retries = 5) { done, total ->
-                        if (b.stop) throw Stopped(); b.text = if (total > 0) "Downloading… ${done * 100 / total}% of ${"%.1f".format(java.util.Locale.US, total / 1e9)} GB" else "Downloading… ${done / 1_000_000} MB"
+                        if (b.stop) throw Stopped()
+                        val now = System.currentTimeMillis(); if (from < 0) from = done
+                        if (now - since >= 1000) { speed = " · %.1f MB/s".format(java.util.Locale.US, (done - from) / 1000.0 / (now - since)); since = now; from = done }
+                        b.text = (if (total > 0) "Downloading… ${done * 100 / total}% of ${"%.1f".format(java.util.Locale.US, total / 1e9)} GB" else "Downloading… ${done / 1_000_000} MB") + speed
                     }
                 }
                 work.remove(id); note("Downloaded " + s.label); onInstalled(s)
