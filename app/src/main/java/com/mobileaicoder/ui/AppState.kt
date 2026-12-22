@@ -109,6 +109,8 @@ class AppState(private val app: Application) {
     /** Who is in the team right now, with a label for each. */
     fun teamMembers(): List<Pair<Account, String>> =
         if (teamAuto) TeamChat.autoPick(accounts.toList()) else team.mapNotNull { id -> accounts.firstOrNull { it.id == id } }.map { it to it.label }
+    /** Team needs two different AIs; with just one there is nothing to cooperate. */
+    fun teamPossible(): Boolean = teamMembers().map { it.first.id }.distinct().size >= 2
     fun cycleTeamMode() {
         if (accounts.isEmpty()) { notice = "Connect an AI first"; return }
         changeTeamMode(TeamMode.entries[(teamMode.ordinal + 1) % TeamMode.entries.size])
@@ -125,6 +127,9 @@ class AppState(private val app: Application) {
     fun refreshProblemLog() { problemLog = com.mobileaicoder.CrashReporter.readLog(app) }
     fun problemReport(): String = com.mobileaicoder.CrashReporter.fullReport(app)
     fun clearProblemLog() { com.mobileaicoder.CrashReporter.clearLog(app); problemLog = "" }
+    var loginHintDismissed by mutableStateOf(false)
+    fun dismissLoginHint() { loginHintDismissed = true; store.put("loginhint", "1") }
+    fun hasCloudAccount() = accounts.any { it.kind != ProviderKind.LOCAL_PHONE }
     var notice by mutableStateOf<String?>(null)
     var fsVersion by mutableStateOf(0)
 
@@ -161,6 +166,7 @@ class AppState(private val app: Application) {
         store.get("personas")?.let { runCatching { customPersonas.addAll(json.decodeFromString<List<Persona>>(it)) } }
         gitToken = store.get("gittoken").orEmpty()
         store.get("mcp")?.let { runCatching { mcpServers.addAll(json.decodeFromString<List<McpServer>>(it)) } }
+        loginHintDismissed = store.get("loginhint") == "1"
         autoEdit = store.get("autoedit") != "0"; autoSave = store.get("autosave") != "0"; speakAnswers = store.get("speak") == "1"
         adbTarget = store.get("adbtarget"); adbMode = store.get("adbmode")?.let { runCatching { AdbMode.valueOf(it) }.getOrNull() } ?: AdbMode.SHIZUKU
         localImageActive = store.get("localimg")
@@ -560,13 +566,20 @@ class AppState(private val app: Application) {
     fun localSpec(category: String = "Chat"): LocalModelSpec = LocalModels.recommended(totalRamBytes, category)
     private fun categoryOf(f: File) = LocalModels.all.firstOrNull { fileOf(it).name == f.name }?.category ?: "Chat"
     /** Small models (under about 1.5 GB) make more mistakes; the UI warns about them. */
+    /** The on-phone model a chat uses: the one picked for the chat, else a model of the right kind, else whatever is loaded or installed. */
+    fun preferredLocalFile(kind: Session.Kind, sess: Session?): File? {
+        val want = if (kind == Session.Kind.CODE) "Code" else "Chat"
+        return localFiles.firstOrNull { it.name == sess?.localOverride } ?: localFiles.filter { categoryOf(it) == want }.maxByOrNull { it.length() }
+            ?: localFiles.firstOrNull { it.name == localActiveModel } ?: localFiles.maxByOrNull { it.length() }
+    }
+    /** True when a chat would use an on-phone model of the wrong kind (a coder model for normal chat). */
+    fun localKindMismatch(kind: Session.Kind, sess: Session?): Boolean = preferredLocalFile(kind, sess)?.let { categoryOf(it) != (if (kind == Session.Kind.CODE) "Code" else "Chat") } ?: false
     /** Which AI answers in this kind of chat, in plain words (also names the on-phone model). */
     fun aiLabel(kind: Session.Kind, sess: Session? = null): String {
         val role = if (kind == Session.Kind.CODE) Role.CODE else Role.CHAT
         val a = accounts.firstOrNull { it.id == sess?.accountOverride } ?: roleAccountFor(role) ?: activeAccount ?: return "No AI connected"
         if (a.kind != ProviderKind.LOCAL_PHONE) return "${a.label} · ${if (a.id == sess?.accountOverride) sess.modelOverride ?: a.model else a.model}"
-        val want = if (kind == Session.Kind.CODE) "Code" else "Chat"
-        val f = localFiles.firstOrNull { it.name == sess?.localOverride } ?: localFiles.firstOrNull { it.name == localActiveModel && categoryOf(it) == want } ?: localFiles.filter { categoryOf(it) == want }.maxByOrNull { it.length() } ?: localFiles.firstOrNull { it.name == localActiveModel } ?: localFiles.firstOrNull()
+        val f = preferredLocalFile(kind, sess)
         val name = f?.let { fl -> LocalModels.all.firstOrNull { fileOf(it).name == fl.name }?.label ?: fl.name } ?: "no model installed"
         return "On this phone · $name"
     }
@@ -665,9 +678,7 @@ class AppState(private val app: Application) {
     private suspend fun ensureLocalRunning(s: Session): String? = withContext(Dispatchers.IO) {
         try {
             val want = if (s.kind == Session.Kind.CODE) "Code" else "Chat"
-            val preferred = localFiles.firstOrNull { it.name == s.localOverride } ?: localFiles.filter { categoryOf(it) == want }.maxByOrNull { it.length() }
-                ?: localFiles.firstOrNull { it.name == localActiveModel } ?: localFiles.maxByOrNull { it.length() }
-                ?: return@withContext "The on-phone model is not installed. Open More → Local AI."
+            val preferred = preferredLocalFile(s.kind, s) ?: return@withContext "The on-phone model is not installed. Open More → Local AI."
             if (localServer.isHealthy() && (localActiveModel == preferred.name || localActiveModel == null)) return@withContext null
             s.action = "Loading the on-phone model…"; s.log("Loading ${preferred.name}${if (localActiveModel != null && localActiveModel != preferred.name) " (better suited for ${want.lowercase()})" else ""}")
             launchLocalServer(preferred)
@@ -760,7 +771,8 @@ class AppState(private val app: Application) {
                 if (order.first().kind == ProviderKind.LOCAL_PHONE) s.lines += ChatLine(ChatLine.Kind.TOOL, "▸ ${aiLabel(s.kind, s)}")
                 val code = s.kind == Session.Kind.CODE
                 val members = teamMembers()
-                if (!code && teamMode != TeamMode.OFF && members.size >= 2) {
+                if (!code && teamMode != TeamMode.OFF && !teamPossible()) s.lines += ChatLine(ChatLine.Kind.TOOL, "▸ Team needs two different AIs. Log in to another AI in the Login tab; answering with one AI for now.")
+                if (!code && teamMode != TeamMode.OFF && teamPossible()) {
                     val persona = Personas.find(s.persona, customPersonas.toList())?.prompt.orEmpty()
                     s.history += Msg.User(text)
                     val finalText = TeamChat.run(teamMode, members.map { (a, label) -> label to a.toProvider() }, "You are a friendly, concise assistant. Reply in the user's language. $persona", s.history.toList(), text,

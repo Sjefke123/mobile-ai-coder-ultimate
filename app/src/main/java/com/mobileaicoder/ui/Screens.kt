@@ -62,8 +62,8 @@ fun AppRoot(s: AppState) {
     ) { pad ->
         Box(Modifier.padding(pad).fillMaxSize().statusBarsPadding()) {
             when (tab) {
-                Tab.CHATS -> AgentScreen(s, Session.Kind.CHAT)
-                Tab.CODE -> CodeScreen(s)
+                Tab.CHATS -> AgentScreen(s, Session.Kind.CHAT) { tab = Tab.LOGIN }
+                Tab.CODE -> CodeScreen(s) { tab = Tab.LOGIN }
                 Tab.LOGIN -> LoginScreen(s)
                 Tab.MORE -> MoreScreen(s) { tab = Tab.CODE }
             }
@@ -201,20 +201,20 @@ private fun FileCard(s: AppState, sess: Session, rel: String, onLink: (String) -
 }
 
 @Composable
-private fun CodeScreen(s: AppState) {
+private fun CodeScreen(s: AppState, goLogin: () -> Unit) {
     var view by remember { mutableIntStateOf(0) }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             FilterChip(view == 0, { view = 0 }, label = { Text("Chat with AI") })
             FilterChip(view == 1, { view = 1 }, label = { Text("Files") })
         }
-        Box(Modifier.weight(1f)) { if (view == 0) AgentScreen(s, Session.Kind.CODE) else FilesScreen(s) }
+        Box(Modifier.weight(1f)) { if (view == 0) AgentScreen(s, Session.Kind.CODE, goLogin) else FilesScreen(s) }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AgentScreen(s: AppState, kind: Session.Kind) {
+private fun AgentScreen(s: AppState, kind: Session.Kind, goLogin: () -> Unit) {
     if (s.accounts.isEmpty()) { SetupCard(s); return }
     val sess = if (kind == Session.Kind.CHAT) s.currentChat else s.currentCode
     var input by remember { mutableStateOf("") }
@@ -258,7 +258,8 @@ private fun AgentScreen(s: AppState, kind: Session.Kind) {
             DropdownMenu(aiMenu, { aiMenu = false }) {
                 DropdownMenuItem(text = { Text("Automatic (recommended)") }, onClick = { s.chooseAi(sess, null); aiMenu = false })
                 s.aiChoices().forEach { c -> DropdownMenuItem(text = { Text(c.label) }, onClick = { s.chooseAi(sess, c); aiMenu = false }) }
-                if (s.aiChoices().isEmpty()) DropdownMenuItem(text = { Text("Add an AI in More → Accounts") }, onClick = { aiMenu = false })
+                HorizontalDivider()
+                DropdownMenuItem(text = { Text("Log in / add another AI…") }, onClick = { aiMenu = false; goLogin() })
             }
         }
         if (sess != null) Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -273,11 +274,12 @@ private fun AgentScreen(s: AppState, kind: Session.Kind) {
                 }
             }
             if (sess.kind == Session.Kind.CHAT) Box {
-                FilterChip(selected = s.teamMode != TeamMode.OFF, onClick = { teamMenu = true }, label = { Text("Team: ${s.teamMode.label}", maxLines = 1) })
+                FilterChip(selected = s.teamMode != TeamMode.OFF, onClick = { teamMenu = true }, label = { Text(if (s.teamMode != TeamMode.OFF && !s.teamPossible()) "Team: needs 2nd AI" else "Team: ${s.teamMode.label}", maxLines = 1) })
                 DropdownMenu(teamMenu, { teamMenu = false }) {
                     TeamMode.entries.forEach { m -> DropdownMenuItem(text = { Column { Text(m.label); Text(m.hint, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) } }, onClick = { s.changeTeamMode(m); teamMenu = false }) }
                     HorizontalDivider()
-                    DropdownMenuItem(text = { Text("Choose writer & checker…") }, onClick = { teamMenu = false; teamDialog = true })
+                    if (!s.teamPossible()) DropdownMenuItem(text = { Text("Log in to a second AI…") }, onClick = { teamMenu = false; goLogin() })
+                    else DropdownMenuItem(text = { Text("Choose writer & checker…") }, onClick = { teamMenu = false; teamDialog = true })
                 }
             }
             if (sess.kind == Session.Kind.CODE) FilterChip(selected = sess.mode == Mode.PLAN, onClick = { sess.mode = if (sess.mode == Mode.PLAN) Mode.AGENT else Mode.PLAN }, label = { Text(if (sess.mode == Mode.PLAN) "Plan only" else "Build") })
@@ -285,6 +287,19 @@ private fun AgentScreen(s: AppState, kind: Session.Kind) {
             Spacer(Modifier.weight(1f))
             if (others > 0) Text("$others more working", fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
         }
+        if (sess != null && !s.hasCloudAccount() && !s.loginHintDismissed) Card(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
+            Row(Modifier.padding(start = 14.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Want stronger AIs?", style = MaterialTheme.typography.titleSmall)
+                    Text("You use the AI on this phone. Log in to use Claude, GPT, Gemini and more.", fontSize = 12.sp)
+                }
+                Button(onClick = goLogin, contentPadding = PaddingValues(horizontal = 12.dp)) { Text("Log in") }
+                IconButton(onClick = { s.dismissLoginHint() }) { Icon(Icons.Default.Close, "Hide") }
+            }
+        }
+        if (sess != null && s.activeAccount?.kind == ProviderKind.LOCAL_PHONE && s.localKindMismatch(kind, sess)) Text(
+            if (kind == Session.Kind.CHAT) "This is a coder model. For normal chat, install a chat model: More → Setup & components." else "This is a chat model. For code, install a coder model: More → Setup & components.",
+            fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp))
         if (s.activeAccount?.kind == ProviderKind.LOCAL_PHONE && s.localActiveSmall() && sess?.kind == Session.Kind.CHAT)
             Text("This small on-phone model can be wrong. For facts, use a bigger model (More → Local AI) or a cloud AI.", fontSize = 11.sp, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 16.dp))
         if (sess?.running == true) Row(Modifier.fillMaxWidth().clickable { showActivity = true }.padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
