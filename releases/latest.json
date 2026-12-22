@@ -1,7 +1,7 @@
 {
-  "versionCode": 20,
-  "versionName": "0.9.9",
-  "apkUrl": "https://github.com/Sjefke123/mobile-ai-coder-ultimate/raw/main/releases/mobile-ai-coder-v0.9.9.apk",
-  "sha256": "5918df3993ac3e93e2b68720243134b63a115b62da72cf48fc858de7488c1822",
-  "notes": "Auto skips AIs without credit; an AI you choose stays; chat scrolls with the keyboard."
+  "versionCode": 21,
+  "versionName": "0.9.10",
+  "apkUrl": "https://github.com/Sjefke123/mobile-ai-coder-ultimate/raw/main/releases/mobile-ai-coder-v0.9.10.apk",
+  "sha256": "6893c6995e2811ce0fcb2cc6fc7ea4c67cb42b794335af342716e5c15fc970e3",
+  "notes": "One tested place decides which AI answers; errors name the AI that failed."
 }
