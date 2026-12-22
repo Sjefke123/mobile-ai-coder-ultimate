@@ -780,27 +780,29 @@ class AppState(private val app: Application) {
         val shown = linkedSetOf<String>()
         s.job = scope.launch {
             try {
-                val provider = FallbackProvider(order, { s.lines += ChatLine(ChatLine.Kind.TOOL, "↪ $it"); s.log(it) }, onFail = { a, e -> markUnavailable(a, e) }, prepare = { a ->
+                val provider = FallbackProvider(order, { if (s.kind == Session.Kind.CODE) s.lines += ChatLine(ChatLine.Kind.TOOL, "↪ $it"); s.log(it) }, onFail = { a, e -> markUnavailable(a, e) }, prepare = { a ->
                     if (a.kind == ProviderKind.LOCAL_PHONE) ensureLocalRunning(s)?.let { throw ProviderException(it) }   // an on-phone fallback starts the model by itself
                 })
                 if (order.first().kind == ProviderKind.LOCAL_PHONE) ensureLocalRunning(s)?.let { s.lines += ChatLine(ChatLine.Kind.ERROR, it); return@launch }
                 s.log("Using ${aiLabel(s.kind, s)}")
-                if (order.first().kind == ProviderKind.LOCAL_PHONE) s.lines += ChatLine(ChatLine.Kind.TOOL, "▸ ${aiLabel(s.kind, s)}")
+                if (order.first().kind == ProviderKind.LOCAL_PHONE && s.kind == Session.Kind.CODE) s.lines += ChatLine(ChatLine.Kind.TOOL, "▸ ${aiLabel(s.kind, s)}")
                 val code = s.kind == Session.Kind.CODE
                 val members = teamMembers()
-                if (!code && teamMode != TeamMode.OFF && !teamPossible()) s.lines += ChatLine(ChatLine.Kind.TOOL, "▸ Team needs two different AIs. Log in to another AI in the Login tab; answering with one AI for now.")
+                if (!code && teamMode != TeamMode.OFF && !teamPossible()) s.log("Team needs two different AIs; answering with one")
                 if (!code && teamMode != TeamMode.OFF && teamPossible()) {
                     val persona = Personas.find(s.persona, customPersonas.toList())?.prompt.orEmpty()
                     s.history += Msg.User(text)
                     val finalText = TeamChat.run(teamMode, members.map { (a, label) -> label to (if (a.kind == ProviderKind.LOCAL_PHONE) PreparedProvider(a.toProvider()) { ensureLocalRunning(s)?.let { m -> throw ProviderException(m) } } else ReportingProvider(a.toProvider()) { e -> markUnavailable(a, e) }) }, "You are a friendly, concise assistant. Reply in the user's language. $persona", s.history.toList(), text,
                         onStep = { st -> s.action = st; s.log(st); refreshBackground() },
-                        onShow = { sh -> s.lines += when (sh.kind) {
-                            ShowKind.ANSWER -> ChatLine(ChatLine.Kind.AI, sh.text)
-                            ShowKind.DRAFT -> ChatLine(ChatLine.Kind.TOOL, "✎ Draft by ${sh.who}:\n${sh.text.take(600)}")
-                            ShowKind.FINAL -> ChatLine(ChatLine.Kind.AI, sh.text)
-                            ShowKind.CHECK_OK -> ChatLine(ChatLine.Kind.TOOL, "✓ Checked by ${sh.who}")
-                            ShowKind.CHECK_NOTE -> ChatLine(ChatLine.Kind.TOOL, "⚠ ${sh.who} suggests:\n${sh.text}")
-                            ShowKind.ALT -> if (sh.text.startsWith("Failed")) ChatLine(ChatLine.Kind.TOOL, "↪ ${sh.who} could not answer (${sh.text.removePrefix("Failed: ").take(80)})") else ChatLine(ChatLine.Kind.AI, "【${sh.who}】\n${sh.text}") } })
+                        onShow = { sh ->
+                            when (sh.kind) {
+                                ShowKind.ANSWER, ShowKind.FINAL -> s.lines += ChatLine(ChatLine.Kind.AI, sh.text)
+                                ShowKind.DRAFT -> s.lines += ChatLine(ChatLine.Kind.AI, "Draft (${sh.who}):\n${sh.text}")
+                                ShowKind.CHECK_OK -> s.log("Checked by ${sh.who}: fine")
+                                ShowKind.CHECK_NOTE -> s.lines += ChatLine(ChatLine.Kind.AI, "⚠ ${sh.who} suggests:\n${sh.text}")
+                                ShowKind.ALT -> if (sh.text.startsWith("Failed")) s.log("${sh.who} could not answer (${sh.text.removePrefix("Failed: ").take(80)})") else s.lines += ChatLine(ChatLine.Kind.AI, "【${sh.who}】\n${sh.text}")
+                            }
+                        })
                     s.history += Msg.Assistant(finalText, emptyList())
                     if (speakAnswers) speak(finalText)
                     return@launch

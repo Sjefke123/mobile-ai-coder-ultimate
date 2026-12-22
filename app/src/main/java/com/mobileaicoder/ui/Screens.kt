@@ -324,7 +324,7 @@ private fun AgentScreen(s: AppState, kind: Session.Kind, goLogin: () -> Unit) {
                 }
             }
         } else LazyColumn(Modifier.weight(1f).padding(horizontal = 12.dp), state = list, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(sess.lines.toList()) { l ->
+            items(sess.lines.filter { !(sess.kind == Session.Kind.CHAT && it.kind == ChatLine.Kind.TOOL) }) { l ->
                 if (l.kind == ChatLine.Kind.FILE) { FileCard(s, sess, l.text) { linkFor = it }; return@items }
                 if (l.kind == ChatLine.Kind.SUMMARY) { SummaryCard(s, sess, l.text); return@items }
                 val cs = MaterialTheme.colorScheme
@@ -332,7 +332,7 @@ private fun AgentScreen(s: AppState, kind: Session.Kind, goLogin: () -> Unit) {
                     ChatLine.Kind.USER -> cs.secondaryContainer to cs.onSurface
                     ChatLine.Kind.AI -> cs.surfaceVariant to cs.onSurface
                     ChatLine.Kind.TOOL -> cs.surfaceContainer to cs.onSurfaceVariant
-                    else -> cs.surfaceContainer to cs.error
+                    else -> androidx.compose.ui.graphics.Color(0x33E5806F) to cs.onSurface
                 }
                 var expanded by remember(l) { mutableStateOf(false) }
                 val long = l.kind == ChatLine.Kind.AI && (l.text.length > 600 || l.text.count { it == '\n' } > 14)
