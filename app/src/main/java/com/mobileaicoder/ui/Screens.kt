@@ -187,6 +187,23 @@ private fun SetupCard(s: AppState) {
 }
 
 @Composable
+private fun SummaryCard(s: AppState, sess: Session, text: String) {
+    val entry = text.substringBefore('\n'); val files = text.substringAfter('\n').split(',').filter { it.isNotBlank() }
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
+        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("✓ Done — ${files.size} file${if (files.size == 1) "" else "s"} in your project", style = MaterialTheme.typography.titleSmall)
+            Text(files.take(6).joinToString("\n") + if (files.size > 6) "\n… and ${files.size - 6} more" else "", fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+            if (entry.isNotBlank()) Button(onClick = { s.openWebsite(sess, entry) }, modifier = Modifier.fillMaxWidth()) { Icon(Icons.AutoMirrored.Filled.OpenInNew, null); Spacer(Modifier.width(8.dp)); Text("Open website") }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { s.openFolder(sess) }) { Text("Open folder") }
+                OutlinedButton(onClick = { s.zipAndShare(sess.name) }) { Text("Share ZIP") }
+            }
+            Text("All files are in the folder Documents/MobileAICoder/${sess.name}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
 private fun FileCard(s: AppState, sess: Session, rel: String, onLink: (String) -> Unit) {
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
         Column(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
@@ -322,6 +339,7 @@ private fun AgentScreen(s: AppState, kind: Session.Kind, goLogin: () -> Unit) {
         } else LazyColumn(Modifier.weight(1f).padding(horizontal = 12.dp), state = list, verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(sess.lines.toList()) { l ->
                 if (l.kind == ChatLine.Kind.FILE) { FileCard(s, sess, l.text) { linkFor = it }; return@items }
+                if (l.kind == ChatLine.Kind.SUMMARY) { SummaryCard(s, sess, l.text); return@items }
                 val cs = MaterialTheme.colorScheme
                 val (bg, fg) = when (l.kind) {
                     ChatLine.Kind.USER -> cs.secondaryContainer to cs.onSurface
@@ -329,10 +347,16 @@ private fun AgentScreen(s: AppState, kind: Session.Kind, goLogin: () -> Unit) {
                     ChatLine.Kind.TOOL -> cs.surfaceContainer to cs.onSurfaceVariant
                     else -> cs.surfaceContainer to cs.error
                 }
+                var expanded by remember(l) { mutableStateOf(false) }
+                val long = l.kind == ChatLine.Kind.AI && (l.text.length > 600 || l.text.count { it == '\n' } > 14)
+                val shown = if (long && !expanded) l.text.take(450).substringBeforeLast('\n', l.text.take(450)).trimEnd() + " …" else l.text
                 SelectionContainer {
-                    Text(l.text, color = fg, fontSize = if (l.kind == ChatLine.Kind.TOOL) 12.sp else 15.sp,
+                  Column(Modifier.fillMaxWidth().background(bg, RoundedCornerShape(14.dp)).padding(12.dp)) {
+                    Text(shown, color = fg, fontSize = if (l.kind == ChatLine.Kind.TOOL) 12.sp else 15.sp,
                         fontFamily = if (l.kind == ChatLine.Kind.TOOL) FontFamily.Monospace else FontFamily.Default,
-                        modifier = Modifier.fillMaxWidth().background(bg, RoundedCornerShape(14.dp)).padding(12.dp))
+                        modifier = Modifier.fillMaxWidth())
+                    if (long) TextButton(onClick = { expanded = !expanded }, contentPadding = PaddingValues(0.dp)) { Text(if (expanded) "Show less" else "Show more (${l.text.length / 100 * 100}+ characters)", fontSize = 12.sp) }
+                  }
                 }
             }
         }

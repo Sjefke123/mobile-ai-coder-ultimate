@@ -5,8 +5,10 @@
 An Android app that runs a tool-using AI coding agent directly on your phone — no computer needed.
 Kotlin + Jetpack Compose, warm Claude-style design (terracotta accent, light and dark).
 
-**Download (Android):** [mobile-ai-coder-v0.9.6.apk](https://github.com/Sjefke123/mobile-ai-coder-ultimate/raw/main/releases/mobile-ai-coder-v0.9.6.apk) — open it on your phone and allow "install unknown apps". (Debug-signed build.)
+**Download (Android):** [mobile-ai-coder-v0.9.7.apk](https://github.com/Sjefke123/mobile-ai-coder-ultimate/raw/main/releases/mobile-ai-coder-v0.9.7.apk) — open it on your phone and allow "install unknown apps". (Debug-signed build.)
 
+> **v0.9.7:** in Code the AI now builds the files itself instead of pasting code (it is sent back once if it pastes code), ends with one card: **Open website** (served from a tiny server on the phone, opens in your browser), **Open folder** (Documents/MobileAICoder/<project>) and Share ZIP; long answers fold with “Show more”. If the AI you use fails (no credit, bad key, no internet) the app moves on by itself: a free OpenRouter model, then the on-phone model (started automatically). Team does the same.
+>
 > **v0.9.6:** Chats shows a “Log in” banner while only the on-phone AI is connected (and “Log in / add another AI…” in the AI menu); Team does nothing (and says so) when only one AI is connected; the header and the chat now always agree on which on-phone model is used; a hint appears when a coder model is used for normal chat.
 >
 > **v0.9.5:** the Web tab is now **Login**: only logging in and keys (connected accounts with test/remove, and the login chooser). The website list and address field are gone.

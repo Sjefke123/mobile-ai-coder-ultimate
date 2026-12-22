@@ -32,6 +32,16 @@ object TeamChat {
         }
     }
 
+    /** Asks the candidates one after the other until one answers. Tells [onStep] when it moves on. */
+    private suspend fun firstAnswer(candidates: List<Pair<String, AiProvider>>, system: String, history: List<Msg>, onStep: (String) -> Unit): Pair<String, String> {
+        var last: ProviderException? = null
+        for ((i, c) in candidates.withIndex()) {
+            try { return c.first to c.second.chat(system, history, emptyList()).text }
+            catch (e: ProviderException) { last = e; if (i < candidates.lastIndex) onStep("${c.first} failed (${e.message?.take(70)}); trying ${candidates[i + 1].first}") }
+        }
+        throw last ?: ProviderException("No AI available")
+    }
+
     /** A short reply that starts with "OK" (also "OK.", "OK, looks right") means the answer is fine. */
     internal fun isOk(reply: String): Boolean = reply.trim().let { it.length < 3 || (it.length < 40 && Regex("^ok\\b", RegexOption.IGNORE_CASE).containsMatchIn(it)) }
 
@@ -47,19 +57,22 @@ object TeamChat {
             TeamMode.OFF -> throw IllegalArgumentException("Team mode is off")
             TeamMode.CHECK -> {
                 onStep("${strong.first} is answering")
-                val answer = strong.second.chat(system, history, emptyList()).text
-                onShow(TeamShow(strong.first, answer, ShowKind.ANSWER))            // the user can read the answer already
-                onStep("${fast.first} is checking it")
-                val check = withTimeoutOrNull(60_000) { runCatching { fast.second.chat(system, listOf(Msg.User(checkPrompt(question, answer))), emptyList()).text.trim() }.getOrNull() }
-                if (check == null) { /* checker too slow or failed: say nothing, the answer stands */ }
-                else if (isOk(check)) onShow(TeamShow(fast.first, "", ShowKind.CHECK_OK))
-                else onShow(TeamShow(fast.first, check, ShowKind.CHECK_NOTE))
+                val (writerName, answer) = firstAnswer(members.reversed(), system, history, onStep)   // strongest first; if it fails the next one writes
+                onShow(TeamShow(writerName, answer, ShowKind.ANSWER))               // the user can read the answer already
+                val checker = members.firstOrNull { it.first != writerName }
+                if (checker != null) {
+                    onStep("${checker.first} is checking it")
+                    val check = withTimeoutOrNull(60_000) { runCatching { checker.second.chat(system, listOf(Msg.User(checkPrompt(question, answer))), emptyList()).text.trim() }.getOrNull() }
+                    if (check == null) { /* checker too slow or failed: say nothing, the answer stands */ }
+                    else if (isOk(check)) onShow(TeamShow(checker.first, "", ShowKind.CHECK_OK))
+                    else onShow(TeamShow(checker.first, check, ShowKind.CHECK_NOTE))
+                }
                 answer
             }
             TeamMode.RELAY -> {
                 onStep("${fast.first} is writing a draft")
-                val draft = fast.second.chat(system, history, emptyList()).text
-                onShow(TeamShow(fast.first, draft, ShowKind.DRAFT))
+                val (draftName, draft) = firstAnswer(members, system, history, onStep)
+                onShow(TeamShow(draftName, draft, ShowKind.DRAFT))
                 onStep("${strong.first} is rewriting it")
                 val prompt = "A user asked:\n$question\n\nA colleague wrote this draft answer:\n$draft\n\nImprove it: fix mistakes, fill gaps, keep it clear. Reply with the final answer only."
                 val final = withTimeoutOrNull(180_000) { strong.second.chat(system, listOf(Msg.User(prompt)), emptyList()).text } ?: draft

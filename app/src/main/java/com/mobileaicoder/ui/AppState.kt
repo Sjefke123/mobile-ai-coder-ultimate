@@ -38,7 +38,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.UUID
 
-data class ChatLine(val kind: Kind, val text: String) { enum class Kind { USER, AI, TOOL, ERROR, FILE } }
+data class ChatLine(val kind: Kind, val text: String) { enum class Kind { USER, AI, TOOL, ERROR, FILE, SUMMARY } }
 class Approval(val description: String, val result: CompletableDeferred<Boolean>)
 enum class Role(val label: String, val hint: String) {
     CODE("Code AI", "Used in code projects"), CHAT("Chat AI", "Used in normal chats"),
@@ -583,6 +583,7 @@ class AppState(private val app: Application) {
         val name = f?.let { fl -> LocalModels.all.firstOrNull { fileOf(it).name == fl.name }?.label ?: fl.name } ?: "no model installed"
         return "On this phone · $name"
     }
+    private val OPENROUTER_FREE = "meta-llama/llama-3.3-70b-instruct:free"
     private val OPENROUTER_MODELS = listOf("Claude Sonnet" to "anthropic/claude-sonnet-4.5", "GPT" to "openai/gpt-4.1", "Gemini Flash (cheap)" to "google/gemini-2.5-flash", "DeepSeek (cheap)" to "deepseek/deepseek-chat", "Llama 3.3 70B (free)" to "meta-llama/llama-3.3-70b-instruct:free")
     /** Everything the user can pick in a chat: cloud AIs and installed on-phone models. */
     class AiChoice(val label: String, val accountId: String, val localFile: String?, val model: String? = null)
@@ -758,14 +759,18 @@ class AppState(private val app: Application) {
         if (accounts.isEmpty()) { notice = "Add an AI account first (Chat tab)"; return }
         val role = if (s.kind == Session.Kind.CODE) Role.CODE else Role.CHAT
         val order0 = Router.order(accounts.toList(), s.accountOverride?.takeIf { id -> accounts.any { it.id == id } } ?: roleAccount[role] ?: activeAccountId, text, s.mode, routing)
-        val order = order0.mapIndexed { i, a -> if (i == 0 && a.kind == ProviderKind.OPENROUTER && s.modelOverride != null && a.id == s.accountOverride) a.copy(model = s.modelOverride!!) else a }
+        val order1 = order0.mapIndexed { i, a -> if (i == 0 && a.kind == ProviderKind.OPENROUTER && s.modelOverride != null && a.id == s.accountOverride) a.copy(model = s.modelOverride!!) else a }
+        // if a paid OpenRouter model cannot be used (no credit, bad key), try a free model of the same login before anything else
+        val order = order1.flatMap { a -> if (a.kind == ProviderKind.OPENROUTER && !a.model.endsWith(":free")) listOf(a, a.copy(id = a.id + "-free", label = a.label + " (free model)", model = OPENROUTER_FREE)) else listOf(a) }
         val ws = Workspace(s.dir)
         s.lines += ChatLine(ChatLine.Kind.USER, text); s.running = true; s.changed.clear(); s.action = "Thinking…"; s.log("You: ${text.take(80)}"); refreshBackground()
         val mark = s.history.size
         val shown = linkedSetOf<String>()
         s.job = scope.launch {
             try {
-                val provider = FallbackProvider(order, { s.lines += ChatLine(ChatLine.Kind.TOOL, "↪ $it"); s.log(it) })
+                val provider = FallbackProvider(order, { s.lines += ChatLine(ChatLine.Kind.TOOL, "↪ $it"); s.log(it) }, prepare = { a ->
+                    if (a.kind == ProviderKind.LOCAL_PHONE) ensureLocalRunning(s)?.let { throw ProviderException(it) }   // an on-phone fallback starts the model by itself
+                })
                 if (order.first().kind == ProviderKind.LOCAL_PHONE) ensureLocalRunning(s)?.let { s.lines += ChatLine(ChatLine.Kind.ERROR, it); return@launch }
                 s.log("Using ${aiLabel(s.kind, s)}")
                 if (order.first().kind == ProviderKind.LOCAL_PHONE) s.lines += ChatLine(ChatLine.Kind.TOOL, "▸ ${aiLabel(s.kind, s)}")
@@ -775,7 +780,7 @@ class AppState(private val app: Application) {
                 if (!code && teamMode != TeamMode.OFF && teamPossible()) {
                     val persona = Personas.find(s.persona, customPersonas.toList())?.prompt.orEmpty()
                     s.history += Msg.User(text)
-                    val finalText = TeamChat.run(teamMode, members.map { (a, label) -> label to a.toProvider() }, "You are a friendly, concise assistant. Reply in the user's language. $persona", s.history.toList(), text,
+                    val finalText = TeamChat.run(teamMode, members.map { (a, label) -> label to (if (a.kind == ProviderKind.LOCAL_PHONE) PreparedProvider(a.toProvider()) { ensureLocalRunning(s)?.let { m -> throw ProviderException(m) } } else a.toProvider()) }, "You are a friendly, concise assistant. Reply in the user's language. $persona", s.history.toList(), text,
                         onStep = { st -> s.action = st; s.log(st); refreshBackground() },
                         onShow = { sh -> s.lines += when (sh.kind) {
                             ShowKind.ANSWER -> ChatLine(ChatLine.Kind.AI, sh.text)
@@ -802,15 +807,16 @@ class AppState(private val app: Application) {
                         is AgentEvent.ToolStart -> { s.action = "Running ${e.name}"; s.lines += ChatLine(ChatLine.Kind.TOOL, "▸ ${e.name} ${e.summary}"); s.log("Tool: ${e.name}")
                             if (e.name in setOf("write_file", "edit_file", "generate_image")) e.args["path"]?.jsonPrimitive?.content?.let { p -> s.changed += p } }
                         is AgentEvent.ToolEnd -> { s.lines += ChatLine(if (e.isError) ChatLine.Kind.ERROR else ChatLine.Kind.TOOL, e.output.take(600)); s.log(if (e.isError) "Tool failed" else "Tool done")
-                            if (!e.isError && e.name in setOf("write_file", "edit_file", "generate_image")) s.changed.lastOrNull()?.let { p -> if (shown.add(p)) s.lines += ChatLine(ChatLine.Kind.FILE, p) } }
+                          }
                         is AgentEvent.Failed -> { s.lines += ChatLine(ChatLine.Kind.ERROR, e.message); s.log("Failed: ${e.message.take(80)}"); logProblem("AI request failed (${aiLabel(s.kind, s)})", e.message) }
                     }
                     fsVersion++; refreshBackground()
                 }
                 if (speakAnswers && lastAnswer.isNotBlank()) speak(lastAnswer)
+                if (code && s.changed.isNotEmpty()) addSummary(s, ws)
                 if (code && autoSave && s.changed.isNotEmpty()) autoExport(s, ws)
             } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { s.lines += ChatLine(ChatLine.Kind.ERROR, "Something went wrong: ${e.message?.take(200) ?: e.javaClass.simpleName}"); s.log("Error: ${e.message?.take(80)}"); logProblem("Chat error", e.stackTraceToString().take(1500)) }
+            catch (e: Exception) { s.lines += ChatLine(ChatLine.Kind.ERROR, (if (e is ProviderException) "No AI could answer: " else "Something went wrong: ") + (e.message?.take(240) ?: e.javaClass.simpleName) + if (e is ProviderException && !localInstalled) "\nTip: install the AI on this phone (More → Setup & components) so there is always a fallback that needs no credit or internet." else ""); s.log("Error: ${e.message?.take(80)}"); logProblem("Chat error", e.stackTraceToString().take(1500)) }
             finally {
                 // never leave a dangling tool_use in the history that the API would reject next turn
                 if (s.history.lastOrNull() is Msg.Assistant && (s.history.last() as Msg.Assistant).toolCalls.isNotEmpty()) while (s.history.size > mark) s.history.removeAt(s.history.size - 1)
@@ -819,6 +825,29 @@ class AppState(private val app: Application) {
                 refreshBackground()
             }
         }
+    }
+
+    /** One card at the end of a build: what was made, a one-tap "Open website" and the project folder. */
+    private fun addSummary(s: Session, ws: Workspace) {
+        val files = s.changed.toList()
+        val html = files.filter { it.endsWith(".html", true) || it.endsWith(".htm", true) }
+        val entry = when { File(s.dir, "index.html").isFile -> "index.html"; html.isNotEmpty() -> html.first(); else -> "" }
+        s.lines += ChatLine(ChatLine.Kind.SUMMARY, entry + "\n" + files.joinToString(","))
+    }
+
+    private val siteServers = mutableMapOf<String, com.mobileaicoder.share.LocalWebServer>()
+    /** Opens the website of a project in the real browser through a small server on this phone. */
+    fun openWebsite(s: Session, entry: String) {
+        try {
+            val server = synchronized(siteServers) { siteServers.getOrPut(s.name) { com.mobileaicoder.share.LocalWebServer(s.dir) } }
+            com.mobileaicoder.ui.openInBrowser(app, "http://localhost:${server.port}/" + entry.trimStart('/'))
+        } catch (e: Exception) { notice = "Could not open the website: ${e.message?.take(100)}"; logProblem("Open website failed", e.message.orEmpty()) }
+    }
+    /** Opens the project's folder in the Files app (Documents/MobileAICoder/<project>). */
+    fun openFolder(s: Session) {
+        val path = "Documents/MobileAICoder/${s.name}"
+        val uri = android.net.Uri.parse("content://com.android.externalstorage.documents/document/primary%3A" + android.net.Uri.encode(path))
+        com.mobileaicoder.util.safeStart(app, android.content.Intent(android.content.Intent.ACTION_VIEW).setDataAndType(uri, "vnd.android.document/directory")) { notice = "Your files are in $path — open your Files app." }
     }
 
     /** Copies what this run created or changed into Documents/MobileAICoder/<project>/… automatically. */

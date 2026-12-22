@@ -30,6 +30,7 @@ class AgentEngine(
         if (mode == Mode.CHAT) { appendLine("You are a friendly, concise assistant inside the Mobile AI Coder app. Answer in the user's language."); persona?.let { appendLine(it) }; return@buildString }
         appendLine("You are Mobile AI Coder, an autonomous coding agent running on an Android phone, working inside one project directory.")
         appendLine("Use the tools to inspect and change real files; never claim to have changed something you did not change with a tool.")
+        appendLine("IMPORTANT: never paste file contents or long code into your replies. Always create or change the files with the tools (write_file / edit_file). Your reply is 1-3 short sentences: what you made and that the user can tap \"Open website\" or look in the project folder. Everything runs on this phone: never tell the user to install software on a computer.")
         appendLine("Paths are relative to the project root. Explore before editing, make focused changes, and verify with run_command when possible.")
         if (!mode.canModify) appendLine("You are in PLAN mode: you can only read. Produce a concrete step-by-step plan and do not attempt to modify files.")
         appendLine("The device is Android (toolbox shell only); a command may be unavailable — adapt and report it honestly.")
@@ -45,6 +46,7 @@ class AgentEngine(
         val all = if (allowDelegate) extras + DelegateTool(provider, ws, extras, roles) else extras
         val tools = ToolBox(ws, mode, all)
         history += Msg.User(userText)
+        var nudged = false; var wrote = false
         try {
             repeat(maxSteps) { step ->
                 currentCoroutineContext().ensureActive()
@@ -52,11 +54,20 @@ class AgentEngine(
                 val reply = provider.chat(systemPrompt(mode), history, tools.definitions)
                 history += Msg.Assistant(reply.text, reply.toolCalls)
                 if (reply.text.isNotBlank()) onEvent(AgentEvent.Say(reply.text))
-                if (reply.toolCalls.isEmpty()) return
+                if (reply.toolCalls.isEmpty()) {
+                    // the model pasted code into the chat instead of making the files: send it back once to do the work itself
+                    if (mode.canModify && !nudged && !wrote && looksLikeCodeDump(reply.text)) {
+                        nudged = true
+                        history += Msg.User("Do not paste code in the chat. Create the files in the project now with the write_file tool, then reply with one short sentence.")
+                        return@repeat
+                    }
+                    return
+                }
                 for (call in reply.toolCalls) {
                     onEvent(AgentEvent.ToolStart(call.name, call.args.toString().take(200), call.args))
                     val out = tools.execute(call, approve)
                     onEvent(AgentEvent.ToolEnd(call.name, out.text.take(4000), out.isError))
+                    if (!out.isError && (call.name == "write_file" || call.name == "edit_file")) wrote = true
                     history += Msg.ToolResult(call.id, call.name, out.text, out.isError)
                 }
             }
@@ -65,6 +76,15 @@ class AgentEngine(
             throw e
         } catch (e: Exception) {
             onEvent(AgentEvent.Failed(e.message ?: e.toString()))
+        }
+    }
+
+    companion object {
+        /** True when the text contains a fenced code block of 8 or more lines (a pasted file instead of a made file). */
+        fun looksLikeCodeDump(text: String): Boolean {
+            var inside = false; var n = 0; var maxLines = 0
+            for (line in text.lines()) { if (line.trimStart().startsWith("```")) { if (inside) { maxLines = maxOf(maxLines, n); n = 0 }; inside = !inside } else if (inside) n++ }
+            return maxOf(maxLines, if (inside) n else 0) >= 8
         }
     }
 }

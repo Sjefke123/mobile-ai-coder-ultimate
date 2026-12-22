@@ -372,3 +372,67 @@ class DnsFallbackTests {
         assertTrue(com.mobileaicoder.util.Net.explain("Unable to resolve host \"a\": No address associated with hostname").contains("DNS"))
     }
 }
+
+class BuildForMeTests {
+    @get:Rule val tmp = TemporaryFolder()
+
+    @Test fun detectsPastedCode() {
+        assertTrue(AgentEngine.looksLikeCodeDump("Here you go:\n```html\n" + (1..10).joinToString("\n") { "<p>$it</p>" } + "\n```\nDone"))
+        assertFalse(AgentEngine.looksLikeCodeDump("Use `npm install`.\n```\nnpm i\n```\nok"))
+        assertFalse(AgentEngine.looksLikeCodeDump("I made the website. Tap Open website."))
+    }
+
+    @Test fun modelThatPastesCodeIsSentBackToMakeTheFiles() = runBlocking<Unit> {
+        val ws = Workspace(tmp.newFolder("p"))
+        var calls = 0; var nudgeSeen = false
+        val p = object : AiProvider {
+            override suspend fun chat(system: String, history: List<Msg>, tools: List<ToolDef>): AiReply = when (calls++) {
+                0 -> AiReply("Here is the code:\n```html\n" + (1..12).joinToString("\n") { "<p>$it</p>" } + "\n```", emptyList())
+                1 -> { nudgeSeen = (history.last() as? Msg.User)?.text?.contains("Do not paste code") == true
+                    AiReply("", listOf(ToolCall("1", "write_file", buildJsonObject { put("path", "index.html"); put("content", "<h1>Hi</h1>") }))) }
+                else -> AiReply("Made index.html. Tap Open website.", emptyList())
+            }
+        }
+        AgentEngine(p, ws).run(mutableListOf(), "make a website", Mode.AGENT, { true }) { }
+        assertTrue(nudgeSeen); assertEquals("<h1>Hi</h1>", ws.read("index.html")); assertEquals(3, calls)
+    }
+
+    @Test fun websiteServerServesTheProjectAndNothingElse() {
+        val root = tmp.newFolder("site"); java.io.File(root, "index.html").writeText("<h1>Hello</h1>"); java.io.File(root, "style.css").writeText("h1{color:red}")
+        java.io.File(root, ".mobileaicoder").mkdirs(); java.io.File(root, ".mobileaicoder/session.json").writeText("secret")
+        java.io.File(tmp.root, "outside.txt").writeText("outside")
+        com.mobileaicoder.share.LocalWebServer(root).use { srv ->
+            fun get(path: String): Pair<Int, String> { val c = java.net.URL("http://127.0.0.1:${srv.port}$path").openConnection() as java.net.HttpURLConnection; return try { c.responseCode to c.inputStream.bufferedReader().readText() } catch (e: java.io.IOException) { c.responseCode to "" } }
+            assertEquals(200 to "<h1>Hello</h1>", get("/")); assertEquals(200 to "h1{color:red}", get("/style.css"))
+            assertEquals(404, get("/.mobileaicoder/session.json").first); assertEquals(404, get("/../outside.txt").first); assertEquals(404, get("/nope.html").first)
+        }
+    }
+}
+
+
+class AutoFallbackTests {
+    private fun acc(id: String) = Account(id, id, ProviderKind.OPENAI, "u", "m", "k", Tier.STRONG)
+
+    @Test fun fallbackPreparesEachAccountAndMovesOn() = runBlocking<Unit> {
+        val prepared = mutableListOf<String>(); val switched = mutableListOf<String>()
+        val p = FallbackProvider(listOf(acc("cloud"), acc("local")), { switched += it }, make = { a ->
+            object : AiProvider { override suspend fun chat(system: String, history: List<Msg>, tools: List<ToolDef>) = if (a.id == "cloud") throw ProviderException("No credit left on this account (HTTP 402).", 402) else AiReply("from ${a.id}", emptyList()) }
+        }, prepare = { prepared += it.id })
+        assertEquals("from local", p.chat("", emptyList(), emptyList()).text)
+        assertEquals(listOf("cloud", "local"), prepared); assertTrue(switched.single().contains("No credit"))
+        // if starting the local model itself fails, the error is passed on instead of crashing
+        val failing = FallbackProvider(listOf(acc("local")), make = { object : AiProvider { override suspend fun chat(system: String, history: List<Msg>, tools: List<ToolDef>) = AiReply("x", emptyList()) } }, prepare = { throw ProviderException("model not installed") })
+        assertThrows(ProviderException::class.java) { runBlocking { failing.chat("", emptyList(), emptyList()) } }
+    }
+
+    @Test fun teamSurvivesAFailingWriter() = runBlocking<Unit> {
+        val down = object : AiProvider { override suspend fun chat(system: String, history: List<Msg>, tools: List<ToolDef>): AiReply = throw ProviderException("No credit left (HTTP 402)") }
+        val local = object : AiProvider { override suspend fun chat(system: String, history: List<Msg>, tools: List<ToolDef>) = AiReply("local answer", emptyList()) }
+        val steps = mutableListOf<String>(); val shown = mutableListOf<TeamShow>()
+        val text = TeamChat.run(TeamMode.CHECK, listOf("Local" to local, "Cloud" to down), "", listOf(Msg.User("hi")), "hi", { steps += it }) { shown += it }
+        assertEquals("local answer", text); assertEquals("Local", shown.first().who)
+        assertTrue(steps.any { it.contains("Cloud failed") && it.contains("trying Local") })
+        val allDown = listOf("A" to down, "B" to down)
+        assertThrows(ProviderException::class.java) { runBlocking { TeamChat.run(TeamMode.CHECK, allDown, "", listOf(Msg.User("hi")), "hi") } }
+    }
+}

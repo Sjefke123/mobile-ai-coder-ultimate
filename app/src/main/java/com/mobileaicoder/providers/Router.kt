@@ -21,11 +21,16 @@ object Router {
 }
 
 /** Tries accounts in order; moves on to the next one when a provider call fails. */
-class FallbackProvider(private val accounts: List<Account>, private val onSwitch: (String) -> Unit = {}, private val make: (Account) -> AiProvider = { it.toProvider() }) : AiProvider {
+/** Runs [prepare] (for example "start the on-phone model") before every call of [inner]. */
+class PreparedProvider(private val inner: AiProvider, private val prepare: suspend () -> Unit) : AiProvider {
+    override suspend fun chat(system: String, history: List<Msg>, tools: List<ToolDef>): AiReply { prepare(); return inner.chat(system, history, tools) }
+}
+
+class FallbackProvider(private val accounts: List<Account>, private val onSwitch: (String) -> Unit = {}, private val prepare: suspend (Account) -> Unit = {}, private val make: (Account) -> AiProvider = { it.toProvider() }) : AiProvider {
     override suspend fun chat(system: String, history: List<Msg>, tools: List<ToolDef>): AiReply {
         var last: ProviderException? = null
         for ((i, a) in accounts.withIndex()) {
-            try { return make(a).chat(system, history, tools) }
+            try { prepare(a); return make(a).chat(system, history, tools) }
             catch (e: ProviderException) {
                 last = e
                 if (i < accounts.lastIndex) onSwitch("${a.label} failed (${e.message?.take(80)}); trying ${accounts[i + 1].label}")
