@@ -187,6 +187,20 @@ private fun SetupCard(s: AppState) {
 }
 
 @Composable
+private fun PickRow(label: String, selected: Boolean, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        RadioButton(selected, onClick = null); Spacer(Modifier.width(12.dp)); Text(label, fontSize = 14.sp)
+    }
+}
+
+@Composable
+private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable { onChange(!checked) }.padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, fontSize = 14.sp, modifier = Modifier.weight(1f)); Switch(checked, null)
+    }
+}
+
+@Composable
 private fun SummaryCard(s: AppState, sess: Session, text: String) {
     val entry = text.substringBefore('\n'); val files = text.substringAfter('\n').split(',').filter { it.isNotBlank() }
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
@@ -236,8 +250,6 @@ private fun AgentScreen(s: AppState, kind: Session.Kind, goLogin: () -> Unit) {
     val sess = if (kind == Session.Kind.CHAT) s.currentChat else s.currentCode
     var input by remember { mutableStateOf("") }
     var menu by remember { mutableStateOf(false) }
-    var personaMenu by remember { mutableStateOf(false) }
-    var teamMenu by remember { mutableStateOf(false) }
     var teamDialog by remember { mutableStateOf(false) }
     var showActivity by remember { mutableStateOf(false) }
     var linkFor by remember { mutableStateOf<String?>(null) }
@@ -252,8 +264,13 @@ private fun AgentScreen(s: AppState, kind: Session.Kind, goLogin: () -> Unit) {
     val others = s.sessionList.count { it.running && it != sess }
     val micCtx = LocalContext.current
 
+    var aiSheet by remember { mutableStateOf(false) }
+    var optionsSheet by remember { mutableStateOf(false) }
+    var personaOpen by remember { mutableStateOf(false) }
+
     Column(Modifier.fillMaxSize().imePadding()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        // 1) one calm header row: what you are in, new, options
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) {
                 TextButton(onClick = { menu = true }) { Text(sess?.let { if (it.kind == Session.Kind.CODE) it.name else it.title } ?: "Select", maxLines = 1, style = MaterialTheme.typography.titleSmall); Icon(Icons.Default.ArrowDropDown, null) }
                 DropdownMenu(menu, { menu = false }) {
@@ -267,63 +284,31 @@ private fun AgentScreen(s: AppState, kind: Session.Kind, goLogin: () -> Unit) {
                 }
             }
             if (sess != null) IconButton(onClick = { if (sess.kind == Session.Kind.CHAT) s.createChat() else s.newSession(sess) }) { Icon(Icons.Default.AddComment, "New chat") }
-            if (sess?.kind == Session.Kind.CODE) IconButton(onClick = { s.undo() }) { Icon(Icons.AutoMirrored.Filled.Undo, "Undo last file change") }
+            if (sess != null) IconButton(onClick = { optionsSheet = true }) { Icon(Icons.Default.MoreVert, "Options") }
         }
-        if (sess != null) Box(Modifier.padding(horizontal = 8.dp)) {
-            var aiMenu by remember { mutableStateOf(false) }
-            TextButton(onClick = { aiMenu = true }) { Text("AI: ${s.aiLabel(kind, sess)}", fontSize = 12.sp, maxLines = 1); Icon(Icons.Default.ArrowDropDown, null) }
-            DropdownMenu(aiMenu, { aiMenu = false }) {
-                DropdownMenuItem(text = { Text("Automatic (recommended)") }, onClick = { s.chooseAi(sess, null); aiMenu = false })
-                s.aiChoices().forEach { c -> DropdownMenuItem(text = { Text(c.label) }, onClick = { s.chooseAi(sess, c); aiMenu = false }) }
-                HorizontalDivider()
-                DropdownMenuItem(text = { Text("Log in / add another AI…") }, onClick = { aiMenu = false; goLogin() })
+        // 2) which AI answers (tap to change)
+        if (sess != null) AssistChip(onClick = { aiSheet = true }, label = { Text("AI: ${s.aiLabel(kind, sess)}", fontSize = 12.sp, maxLines = 1) }, trailingIcon = { Icon(Icons.Default.ArrowDropDown, null) }, modifier = Modifier.padding(horizontal = 12.dp))
+        // 3) at most ONE line of status or hint, never a pile of them
+        when {
+            sess?.running == true -> Row(Modifier.fillMaxWidth().clickable { showActivity = true }.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp); Spacer(Modifier.width(8.dp))
+                Text(sess.action.ifBlank { "Working…" }, fontSize = 13.sp, color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f), maxLines = 1)
+                Text("details", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-        }
-        if (sess != null) Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Box {
-                AssistChip(onClick = { personaMenu = true }, label = { Text(Personas.find(sess.persona, s.customPersonas.toList())?.label ?: "Persona: default", maxLines = 1) }, leadingIcon = { Icon(Icons.Default.Person, null, Modifier.size(18.dp)) })
-                DropdownMenu(personaMenu, { personaMenu = false }) {
-                    DropdownMenuItem(text = { Text("Default") }, onClick = { sess.persona = null; personaMenu = false })
-                    Personas.all(s.customPersonas.toList()).groupBy { it.group }.forEach { (g, ps) ->
-                        Text(g, fontSize = 11.sp, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(start = 12.dp, top = 6.dp))
-                        ps.forEach { p -> DropdownMenuItem(text = { Text(p.label) }, onClick = { sess.persona = p.id; personaMenu = false }) }
-                    }
+            sess != null && !s.hasCloudAccount() && !s.loginHintDismissed -> Card(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
+                Row(Modifier.padding(start = 14.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) { Text("Want stronger AIs?", style = MaterialTheme.typography.titleSmall); Text("Log in to use Claude, GPT, Gemini and more.", fontSize = 12.sp) }
+                    Button(onClick = goLogin, contentPadding = PaddingValues(horizontal = 12.dp)) { Text("Log in") }
+                    IconButton(onClick = { s.dismissLoginHint() }) { Icon(Icons.Default.Close, "Hide") }
                 }
             }
-            if (sess.kind == Session.Kind.CHAT) Box {
-                FilterChip(selected = s.teamMode != TeamMode.OFF, onClick = { teamMenu = true }, label = { Text(if (s.teamMode != TeamMode.OFF && !s.teamPossible()) "Team: needs 2nd AI" else "Team: ${s.teamMode.label}", maxLines = 1) })
-                DropdownMenu(teamMenu, { teamMenu = false }) {
-                    TeamMode.entries.forEach { m -> DropdownMenuItem(text = { Column { Text(m.label); Text(m.hint, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) } }, onClick = { s.changeTeamMode(m); teamMenu = false }) }
-                    HorizontalDivider()
-                    if (!s.teamPossible()) DropdownMenuItem(text = { Text("Log in to a second AI…") }, onClick = { teamMenu = false; goLogin() })
-                    else DropdownMenuItem(text = { Text("Choose writer & checker…") }, onClick = { teamMenu = false; teamDialog = true })
-                }
-            }
-            if (sess.kind == Session.Kind.CODE) FilterChip(selected = sess.mode == Mode.PLAN, onClick = { sess.mode = if (sess.mode == Mode.PLAN) Mode.AGENT else Mode.PLAN }, label = { Text(if (sess.mode == Mode.PLAN) "Plan only" else "Build") })
-            IconToggleButton(checked = s.speakAnswers, onCheckedChange = { s.changeSpeak(it) }) { Icon(if (s.speakAnswers) Icons.Default.VolumeUp else Icons.Default.VolumeOff, "Read answers aloud") }
-            Spacer(Modifier.weight(1f))
-            if (others > 0) Text("$others more working", fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
+            sess != null && s.activeAccount?.kind == ProviderKind.LOCAL_PHONE && s.localKindMismatch(kind, sess) -> Text(
+                if (kind == Session.Kind.CHAT) "This is a coder model. For normal chat, install a chat model: More → Setup & components." else "This is a chat model. For code, install a coder model: More → Setup & components.",
+                fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+            s.activeAccount?.kind == ProviderKind.LOCAL_PHONE && s.localActiveSmall() && sess?.kind == Session.Kind.CHAT ->
+                Text("This small on-phone model can be wrong. For facts, use a bigger model or a cloud AI.", fontSize = 11.sp, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+            others > 0 -> Text("$others other chat${if (others == 1) " is" else "s are"} working in the background", fontSize = 11.sp, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
         }
-        if (sess != null && !s.hasCloudAccount() && !s.loginHintDismissed) Card(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
-            Row(Modifier.padding(start = 14.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Want stronger AIs?", style = MaterialTheme.typography.titleSmall)
-                    Text("You use the AI on this phone. Log in to use Claude, GPT, Gemini and more.", fontSize = 12.sp)
-                }
-                Button(onClick = goLogin, contentPadding = PaddingValues(horizontal = 12.dp)) { Text("Log in") }
-                IconButton(onClick = { s.dismissLoginHint() }) { Icon(Icons.Default.Close, "Hide") }
-            }
-        }
-        if (sess != null && s.activeAccount?.kind == ProviderKind.LOCAL_PHONE && s.localKindMismatch(kind, sess)) Text(
-            if (kind == Session.Kind.CHAT) "This is a coder model. For normal chat, install a chat model: More → Setup & components." else "This is a chat model. For code, install a coder model: More → Setup & components.",
-            fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp))
-        if (s.activeAccount?.kind == ProviderKind.LOCAL_PHONE && s.localActiveSmall() && sess?.kind == Session.Kind.CHAT)
-            Text("This small on-phone model can be wrong. For facts, use a bigger model (More → Local AI) or a cloud AI.", fontSize = 11.sp, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 16.dp))
-        if (sess?.running == true) Row(Modifier.fillMaxWidth().clickable { showActivity = true }.padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp); Spacer(Modifier.width(8.dp))
-            Text(sess.action.ifBlank { "Working…" }, fontSize = 13.sp, color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f), maxLines = 1)
-            Text("details", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        } else if (sess != null && sess.activity.isNotEmpty()) TextButton(onClick = { showActivity = true }, modifier = Modifier.padding(horizontal = 4.dp)) { Text("Activity log", fontSize = 12.sp) }
 
         if (sess == null || sess.lines.isEmpty()) {
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -374,6 +359,43 @@ private fun AgentScreen(s: AppState, kind: Session.Kind, goLogin: () -> Unit) {
     }
 
     if (teamDialog) TeamDialog(s) { teamDialog = false }
+
+    if (aiSheet && sess != null) ModalBottomSheet(onDismissRequest = { aiSheet = false }) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 28.dp)) {
+            Text("Which AI should answer?", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 8.dp))
+            PickRow("Automatic (recommended)", sess.accountOverride == null) { s.chooseAi(sess, null); aiSheet = false }
+            s.aiChoices().forEach { c -> PickRow(c.label, sess.accountOverride == c.accountId && sess.modelOverride == c.model && sess.localOverride == c.localFile) { s.chooseAi(sess, c); aiSheet = false } }
+            HorizontalDivider(Modifier.padding(vertical = 6.dp))
+            PickRow("Log in / add another AI…", false) { aiSheet = false; goLogin() }
+        }
+    }
+
+    if (optionsSheet && sess != null) ModalBottomSheet(onDismissRequest = { optionsSheet = false }) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 28.dp)) {
+            Text("Options", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 4.dp))
+            PickRow("Persona: " + (Personas.find(sess.persona, s.customPersonas.toList())?.label ?: "default") + if (personaOpen) "  ▴" else "  ▾", false) { personaOpen = !personaOpen }
+            if (personaOpen) {
+                PickRow("Default", sess.persona == null) { sess.persona = null; personaOpen = false }
+                Personas.all(s.customPersonas.toList()).groupBy { it.group }.forEach { (g, ps) ->
+                    Text(g, fontSize = 11.sp, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(start = 8.dp, top = 6.dp))
+                    ps.forEach { p -> PickRow(p.label, sess.persona == p.id) { sess.persona = p.id; personaOpen = false } }
+                }
+            }
+            if (sess.kind == Session.Kind.CHAT) {
+                Text("Team", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 10.dp))
+                TeamMode.entries.forEach { m -> PickRow(m.label + if (m != TeamMode.OFF) " — ${m.hint}" else "", s.teamMode == m) { s.changeTeamMode(m) } }
+                if (!s.teamPossible()) PickRow("Team needs two different AIs: log in to a second one…", false) { optionsSheet = false; goLogin() }
+                else PickRow("Choose writer & checker…", false) { optionsSheet = false; teamDialog = true }
+            }
+            if (sess.kind == Session.Kind.CODE) {
+                SwitchRow("Plan only (the AI changes nothing)", sess.mode == Mode.PLAN) { sess.mode = if (it) Mode.PLAN else Mode.AGENT }
+                SwitchRow("Let the AI edit files without asking", s.autoEdit) { s.changeAutoEdit(it) }
+                PickRow("Undo the last file change", false) { s.undo(); optionsSheet = false }
+            }
+            SwitchRow("Read answers aloud", s.speakAnswers) { s.changeSpeak(it) }
+            if (sess.activity.isNotEmpty()) PickRow("What did the AI do? (activity log)", false) { optionsSheet = false; showActivity = true }
+        }
+    }
     if (showActivity && sess != null) AlertDialog(
         onDismissRequest = { showActivity = false }, title = { Text("What the AI is doing") },
         text = { LazyColumn(Modifier.heightIn(max = 380.dp)) { items(sess.activity.toList().asReversed()) { Text(it, fontFamily = FontFamily.Monospace, fontSize = 12.sp, modifier = Modifier.padding(vertical = 2.dp)) } } },
