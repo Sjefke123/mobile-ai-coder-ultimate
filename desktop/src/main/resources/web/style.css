@@ -83,3 +83,7 @@ a { color: var(--accent); }
 .editor { width: 100%; min-height: 340px; font: 13px ui-monospace, Menlo, Consolas, monospace; white-space: pre; }
 #attached { padding: 0 18px; }
 @media (max-width: 760px) { #side { width: 180px; } }
+#board { display: flex; gap: 8px; flex-wrap: wrap; padding: 0 18px; }
+.member { display: flex; gap: 8px; align-items: center; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px; margin-top: 8px; max-width: 360px; white-space: nowrap; overflow: hidden; }
+.member.done { border-color: var(--accent); }
+.term { height: 260px; white-space: pre-wrap; }

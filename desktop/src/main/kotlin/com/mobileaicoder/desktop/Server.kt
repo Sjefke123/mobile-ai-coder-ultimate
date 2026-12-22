@@ -68,7 +68,7 @@ class DServer(private val state: DState, val token: String = newToken(), port: I
     private fun sessionOf(b: JsonObject) = state.session(b.str("kind") ?: "chat", b.str("name") ?: error("name missing"))
 
     private fun sessionJson(s: DSession) = buildJsonObject {
-        put("kind", s.kind); put("name", s.name); put("title", s.title); put("running", s.running); put("action", s.action); put("partial", s.partial)
+        put("kind", s.kind); put("name", s.name); put("title", s.title); put("running", s.running); put("action", s.action); put("partial", s.partial); put("teamSize", s.teamSize); putJsonArray("team") { s.team.forEach { m -> addJsonObject { put("name", m.name); put("task", m.task); put("status", m.status) } } }
         put("engine", s.engine); put("accountOverride", s.accountOverride); put("modelOverride", s.modelOverride)
         putJsonArray("lines") { s.lines.toList().forEach { l -> addJsonObject { put("k", l.kind); put("t", l.text) } } }
         s.approval?.let { a -> putJsonObject("approval") { put("id", a.id); put("description", a.description) } }
@@ -109,6 +109,10 @@ class DServer(private val state: DState, val token: String = newToken(), port: I
             "POST local/folder" -> { state.local.modelsDir.mkdirs(); Launcher.openFolder(state.local.modelsDir); ok(ex) }
             "POST local/stop" -> { state.local.stop(); ok(ex) }
             "POST engine/test" -> { val m = state.testEngine(p("id")); ok(ex) { put("message", m) } }
+            "POST team" -> { state.session(p("kind"), p("name")).teamSize = p("size").toInt().let { if (it in 2..4) it else 0 }; ok(ex) }
+            "POST term/send" -> { state.terminal(p("name")).send(p("line")); ok(ex) }
+            "GET term" -> { val t = state.terminal(p("name")); val (text, next) = t.read(q["from"]?.toLongOrNull() ?: 0); json(ex, buildJsonObject { put("text", text); put("next", next); put("alive", t.alive) }) }
+            "POST term/restart" -> { state.terminal(p("name"), restart = true); ok(ex) }
             "POST export" -> { val f = state.export(state.session(p("kind"), p("name"))); ok(ex) { put("path", f.path) } }
             "GET project" -> { val dir = projectDir(p("name")); json(ex, buildJsonObject {
                 put("path", dir.path)
@@ -123,8 +127,6 @@ class DServer(private val state: DState, val token: String = newToken(), port: I
             "GET project/diff" -> { val last = state.backups.list(p("name")).firstOrNull() ?: throw IllegalStateException("No backup yet"); val d = state.backups.diff(last, projectDir(p("name")), p("path")); json(ex, buildJsonObject { put("diff", d) }) }
             "POST project/undo" -> { idle(p("name")); val n = state.backups.restore(p("name"), projectDir(p("name")), b.str("backup")?.takeIf { it.isNotBlank() }); ok(ex) { put("files", n) } }
             "POST project/backup" -> { checkNotNull(state.backups.make(p("name"), projectDir(p("name")))) { "The project is too big to back up" }; ok(ex) }
-            "POST project/run" -> { val cmd = p("command").trim(); require(cmd.isNotEmpty()) { "Type a command" }
-                val out = com.mobileaicoder.agent.Workspace(projectDir(p("name"))).run(cmd, 120); ok(ex) { put("output", out.takeLast(20_000)) } }
             "POST project/commit" -> { val r = ProjectGit.commit(projectDir(p("name")), b.str("message").orEmpty()); ok(ex) { put("message", r) } }
             else -> return false
         }
@@ -179,7 +181,9 @@ class DServer(private val state: DState, val token: String = newToken(), port: I
             "POST /api/engine/login/cancel" -> { state.engineLogin?.cancel(); json(ex, buildJsonObject { put("ok", true) }) }
             "POST /api/session/create" -> { val b = body(ex); val s = state.create(b.str("kind") ?: "chat", b.str("name")); json(ex, sessionJson(s)) }
             "GET /api/session" -> json(ex, sessionJson(state.session(q["kind"] ?: "chat", q["name"] ?: error("name missing"))))
-            "POST /api/session/send" -> { val b = body(ex); val s = sessionOf(b); if (b.str("account") != null || b.str("model") != null) state.choose(s, b.str("account"), b.str("model")); state.send(s, b.str("text").orEmpty()); json(ex, buildJsonObject { put("ok", true) }) }
+            "POST /api/session/send" -> { val b = body(ex); val s = sessionOf(b); if (b.str("account") != null || b.str("model") != null) state.choose(s, b.str("account"), b.str("model")); val files = (b["files"] as? JsonArray)?.map { f -> f.jsonObject.let { (it.str("name") ?: "file") to (it.str("data") ?: "") } }.orEmpty()
+                require(!s.running || files.isEmpty()) { "Wait until the AI is finished" }
+                state.send(s, b.str("text").orEmpty(), Attachments.save(s.dir, files)); json(ex, buildJsonObject { put("ok", true) }) }
             "POST /api/session/choose" -> { val b = body(ex); state.choose(sessionOf(b), b.str("account"), b.str("model")); json(ex, buildJsonObject { put("ok", true) }) }
             "POST /api/session/mode" -> { val b = body(ex); sessionOf(b).let { s -> if (s.kind == "code") s.mode = if (b.str("plan") == "true") Mode.PLAN else Mode.AGENT }; json(ex, buildJsonObject { put("ok", true) }) }
             "POST /api/session/stop" -> { state.stop(sessionOf(body(ex))); json(ex, buildJsonObject { put("ok", true) }) }

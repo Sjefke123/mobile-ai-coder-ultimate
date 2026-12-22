@@ -291,7 +291,7 @@ echo 2.1.0
         val st = engineState(fakeTool("claude", okClaude))
         val c = st.create("chat", null); st.send(c, "hello"); waitDone(c)                              // no account, nothing chosen
         assertEquals("claude", c.engine); assertEquals("Building it.", c.lines.first { it.kind == "ai" }.text); assertTrue(c.lines.none { it.kind == "error" || it.kind == "summary" })
-        val a = java.io.File(c.dir, "args.log").readText(); assertTrue(a, a.contains("--tools WebSearch") && !a.contains("acceptEdits"))   // a chat may not change files
+        val a = java.io.File(c.dir, "args.log").readText(); assertTrue(a, a.contains("--tools Read,WebSearch") && !a.contains("acceptEdits"))   // a chat may not change files
         val p = st.create("code", "p1"); st.send(p, "make"); waitDone(p); assertEquals("claude", p.engine); assertTrue(p.lines.any { it.kind == "summary" })
     }
     @Test fun anotherLoginStaysTheDefaultWhenThereIsOne() {

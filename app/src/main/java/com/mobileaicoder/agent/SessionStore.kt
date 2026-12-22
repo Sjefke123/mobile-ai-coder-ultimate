@@ -18,7 +18,7 @@ object SessionStore {
                 history.forEach { m ->
                     addJsonObject {
                         when (m) {
-                            is Msg.User -> { put("r", "u"); put("t", m.text) }
+                            is Msg.User -> { put("r", "u"); put("t", m.text); if (m.images.isNotEmpty()) putJsonArray("i") { m.images.forEach { i -> addJsonObject { put("p", i.path); put("m", i.mime) } } } }
                             is Msg.Assistant -> { put("r", "a"); put("t", m.text); putJsonArray("c") { m.toolCalls.forEach { c -> addJsonObject { put("id", c.id); put("n", c.name); put("a", c.args) } } } }
                             is Msg.ToolResult -> { put("r", "t"); put("id", m.callId); put("n", m.name); put("t", m.content); put("e", m.isError) }
                         }
@@ -37,7 +37,7 @@ object SessionStore {
             val hist = j["history"]!!.jsonArray.map { e ->
                 val o = e.jsonObject
                 when (o["r"]!!.jsonPrimitive.content) {
-                    "u" -> Msg.User(o["t"]!!.jsonPrimitive.content)
+                    "u" -> Msg.User(o["t"]!!.jsonPrimitive.content, o["i"]?.jsonArray?.map { com.mobileaicoder.providers.Image(it.jsonObject["p"]!!.jsonPrimitive.content, it.jsonObject["m"]!!.jsonPrimitive.content) }.orEmpty())
                     "a" -> Msg.Assistant(o["t"]!!.jsonPrimitive.content, o["c"]!!.jsonArray.map { c -> ToolCall(c.jsonObject["id"]!!.jsonPrimitive.content, c.jsonObject["n"]!!.jsonPrimitive.content, c.jsonObject["a"]!!.jsonObject) })
                     else -> Msg.ToolResult(o["id"]!!.jsonPrimitive.content, o["n"]!!.jsonPrimitive.content, o["t"]!!.jsonPrimitive.content, o["e"]!!.jsonPrimitive.boolean)
                 }

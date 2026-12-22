@@ -36,6 +36,7 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp-dnsoverhttps:4.12.0")
     implementation("org.eclipse.jgit:org.eclipse.jgit:5.13.3.202401111512-r")
     implementation("org.slf4j:slf4j-nop:1.7.36")
+    implementation("org.apache.pdfbox:pdfbox:3.0.3")
 
     // Only to compile the own window; the app fetches these parts for the user's system when it needs them (see WindowParts).
     for (m in listOf("base", "graphics", "controls", "media", "web")) compileOnly("org.openjfx:javafx-$m:21.0.5:linux") { isTransitive = false }

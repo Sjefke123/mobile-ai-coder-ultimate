@@ -43,10 +43,13 @@ class AgentEngine(
         if (extra.isNotBlank()) { appendLine(); append(extra) }
     }
 
+    /** Pictures that go with the next message. */
+    var images: List<com.mobileaicoder.providers.Image> = emptyList()
+
     suspend fun run(history: MutableList<Msg>, userText: String, mode: Mode, approve: suspend (String) -> Boolean, onEvent: (AgentEvent) -> Unit) {
         val all = if (allowDelegate) extras + DelegateTool(provider, ws, extras, roles) else extras
         val tools = ToolBox(ws, mode, all)
-        history += Msg.User(userText)
+        history += Msg.User(userText, images); images = emptyList()
         var nudged = false; var wrote = false
         try {
             repeat(maxSteps) { step ->

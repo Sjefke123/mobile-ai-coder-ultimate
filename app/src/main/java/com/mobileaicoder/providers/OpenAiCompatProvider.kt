@@ -12,7 +12,14 @@ class OpenAiCompatProvider(private val baseUrl: String, private val apiKey: Stri
             if (system.isNotBlank()) addJsonObject { put("role", "system"); put("content", system) }
             history.forEach { m ->
                 when (m) {
-                    is Msg.User -> addJsonObject { put("role", "user"); put("content", m.text) }
+                    is Msg.User -> addJsonObject {
+                        put("role", "user")
+                        val pictures = m.images.mapNotNull { i -> i.base64()?.let { "data:${i.mime};base64,$it" } }
+                        if (pictures.isEmpty()) put("content", m.text) else putJsonArray("content") {
+                            addJsonObject { put("type", "text"); put("text", m.text) }
+                            pictures.forEach { url -> addJsonObject { put("type", "image_url"); putJsonObject("image_url") { put("url", url) } } }
+                        }
+                    }
                     is Msg.Assistant -> addJsonObject {
                         put("role", "assistant")
                         if (m.text.isNotBlank()) put("content", m.text) else put("content", JsonNull)

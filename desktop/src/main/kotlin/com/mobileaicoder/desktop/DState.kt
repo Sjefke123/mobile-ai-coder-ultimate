@@ -34,6 +34,9 @@ class DSession(val kind: String, val name: String, val dir: File) {
     @Volatile var mode: Mode = if (kind == "code") Mode.AGENT else Mode.CHAT
     @Volatile var job: Job? = null
     @Volatile var process: Process? = null
+    val processes: MutableSet<Process> = java.util.concurrent.ConcurrentHashMap.newKeySet()   // the members of a team
+    @Volatile var team: List<TeamMember> = emptyList()
+    @Volatile var teamSize: Int = 0   // 0 = one AI
     @Volatile var engine: String = "builtin"
     @Volatile var partial: String = ""   // the answer while it is still being written
     fun engineFile() = File(dir, ".mobileaicoder/engine.txt")
@@ -51,6 +54,7 @@ class DState(
     val engineDirs: List<File>? = null,
     mediaPollMs: Long = 8_000,
     localAi: LocalAi? = null,
+    val secrets: Secrets = Secrets(dataDir),
 ) {
     private val json = Json { ignoreUnknownKeys = true; prettyPrint = true }
     private val configFile = File(dataDir, "config.json")
@@ -72,6 +76,13 @@ class DState(
     @Volatile var updateInfo: Pair<String, String>? = null
     @Volatile private var config: Config = load()
     val backups = Backups(File(dataDir, "backups"))
+    init { sealOldKeys() }
+    private val terminals = HashMap<String, Terminal>()
+    @Synchronized fun terminal(project: String, restart: Boolean = false): Terminal {
+        val name = session("code", project).name
+        if (restart) terminals.remove(name)?.close()
+        return terminals[name]?.takeIf { it.alive } ?: Terminal(dirFor("code", name)).also { terminals[name] = it }
+    }
     @Volatile var crashedBefore = false
     private val broken = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()   // engines whose login failed when really used
     fun loginBroken(id: String) = id in broken
@@ -85,19 +96,27 @@ class DState(
     // ---------- config (keys are stored in a file only the current user can read) ----------
     private fun load(): Config {
         if (!configFile.isFile) return Config()
-        return runCatching { json.decodeFromString<Config>(configFile.readText()) }.getOrElse {
+        return runCatching { opened(json.decodeFromString<Config>(configFile.readText())) }.getOrElse {
             configProblem = "The settings file is damaged."; AppLog.add("config.json is damaged")
             runCatching { configFile.copyTo(File(dataDir, "config.damaged.json"), true) }
-            runCatching { json.decodeFromString<Config>(configCopy.readText()) }.getOrDefault(Config())
+            runCatching { opened(json.decodeFromString<Config>(configCopy.readText())) }.getOrDefault(Config())
         }
     }
-    @Synchronized fun restoreConfig() { val c = runCatching { json.decodeFromString<Config>(configCopy.readText()) }.getOrDefault(config); save(c); configProblem = null }
+    private fun opened(c: Config) = c.copy(accounts = c.accounts.map { it.copy(apiKey = secrets.open(it.apiKey)) })
+    private fun sealedText(c: Config) = json.encodeToString(c.copy(accounts = c.accounts.map { it.copy(apiKey = secrets.seal(it.apiKey)) }))
+    /** Keys saved by an older version are still readable text: write them again, encrypted. */
+    private fun sealOldKeys() {
+        if (!configFile.isFile) return
+        val onDisk = runCatching { json.decodeFromString<Config>(configFile.readText()) }.getOrNull() ?: return
+        if (onDisk.accounts.any { it.apiKey.isNotEmpty() && !secrets.isSealed(it.apiKey) }) save(config)
+    }
+    @Synchronized fun restoreConfig() { val c = runCatching { opened(json.decodeFromString<Config>(configCopy.readText())) }.getOrDefault(config); save(c); configProblem = null }
     private fun private_(f: File) { runCatching { Files.setPosixFilePermissions(f.toPath(), PosixFilePermissions.fromString("rw-------")) } }
     @Synchronized private fun save(c: Config) {
         config = c; dataDir.mkdirs()
-        val tmp = File(dataDir, "config.json.tmp"); tmp.writeText(json.encodeToString(c)); private_(tmp)   // written beside it and swapped in, so a crash cannot leave half a file
+        val text = sealedText(c); val tmp = File(dataDir, "config.json.tmp"); tmp.writeText(text); private_(tmp)   // written beside it and swapped in, so a crash cannot leave half a file
         Files.move(tmp.toPath(), configFile.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
-        configCopy.writeText(json.encodeToString(c)); private_(configCopy)
+        configCopy.writeText(text); private_(configCopy)
     }
     fun cfg() = config
     fun setAutoEdit(on: Boolean) = save(config.copy(autoEdit = on))
@@ -140,9 +159,9 @@ class DState(
     }
     fun create(kind: String, name: String?): DSession =
         session(kind, if (kind == "chat") "chat-" + SimpleDateFormat("yyMMdd-HHmmssSSS", Locale.US).format(Date()) else name?.takeIf { it.isNotBlank() } ?: "project-${listProjects().size + 1}")
-    @Synchronized fun delete(kind: String, name: String) { sessions.remove("$kind:$name")?.job?.cancel(); dirFor(kind, name).deleteRecursively() }
+    @Synchronized fun delete(kind: String, name: String) { sessions.remove("$kind:$name")?.job?.cancel(); if (kind == "code") terminals.remove(name)?.close(); dirFor(kind, name).deleteRecursively() }
 
-    fun stop(s: DSession) { s.job?.cancel(); s.approval?.result?.complete(false); s.process?.let { p -> p.descendants().forEach { it.destroyForcibly() }; p.destroyForcibly() } }
+    fun stop(s: DSession) { s.job?.cancel(); s.approval?.result?.complete(false); (s.processes + listOfNotNull(s.process)).forEach { p -> p.descendants().forEach { it.destroyForcibly() }; p.destroyForcibly() } }
     fun setEngine(s: DSession, id: String) { require(id == "builtin" || Engines.byId(id) != null) { "Unknown engine" }; s.engine = id; runCatching { s.engineFile().also { it.parentFile.mkdirs() }.writeText(id) } }
     fun answer(s: DSession, id: String, allow: Boolean) { s.approval?.takeIf { it.id == id }?.result?.complete(allow) }
     fun choose(s: DSession, accountId: String?, model: String?) { s.accountOverride = accountId?.takeIf { it.isNotBlank() }; s.modelOverride = model?.takeIf { it.isNotBlank() } }
@@ -150,29 +169,30 @@ class DState(
     private fun platform() = "the user's computer (" + System.getProperty("os.name") + ")"
 
     /** Starts one message. Returns at once; the run goes on in the background and the page polls the session. */
-    fun send(s: DSession, text: String) {
-        if (s.running || text.isBlank()) return
+    fun send(s: DSession, text: String, files: Attachments = Attachments.NONE) {
+        if (s.running || (text.isBlank() && files.isEmpty)) return
         val c = config
         // Only logged in to Claude Code / Gemini CLI? Then that login does the work, in Chats as well as in Code.
         if (s.engine == "builtin" && s.accountOverride == null && c.accounts.all { it.kind == ProviderKind.LOCAL_PHONE }) (readyEngines ?: run { engines(); readyEngines })?.firstOrNull()?.let { setEngine(s, it) }
-        if (s.engine != "builtin") return sendWithEngine(s, text)
+        if (s.teamSize > 1) return sendWithTeam(s, text, files)
+        if (s.engine != "builtin") return sendWithEngine(s, text, files)
         require(c.accounts.isNotEmpty()) { "Log in first: open the Login tab." }
         val explicit = s.accountOverride?.let { id -> c.accounts.any { it.id == id } } == true
         if (s.accountOverride != null && !explicit) { s.accountOverride = null; s.modelOverride = null }
         val order = Router.chain(c.accounts, c.activeId, null, s.accountOverride, s.modelOverride, text, s.mode, RoutingConfig(auto = false, fallback = true), { isUnavailable(it) }, freeModel)
-        s.lines += Line("user", text); s.running = true; s.action = "Thinking…"; s.changed.clear()
+        s.lines += Line("user", files.shown(text)); s.running = true; s.action = "Thinking…"; s.changed.clear()
         s.log("Will try: " + order.joinToString(" → ") { "${it.label} (${it.model})" } + if (explicit) "  [your choice, no switching]" else "")
         s.job = scope.launch {
             val mark = s.history.size
             try {
                 backupBeforeAi(s)
-                val provider = FallbackProvider(order, onSwitch = { m -> s.log(m); if (s.kind == "code") s.lines += Line("tool", "↪ $m") }, onFail = { a, e -> markUnavailable(a, e) }, prepare = { a -> if (a.kind == ProviderKind.LOCAL_PHONE) s.action = "Thinking… (the first answer takes longer)" }, make = { a -> if (s.kind != "chat") real(a) else { val ready = if (a.kind == ProviderKind.LOCAL_PHONE) local.ready(a) else a; val p = providerFor(ready); if (p is OpenAiCompatProvider) StreamingChat(ready, p) { s.partial = it } else p } })
+                val provider = FallbackProvider(order, onSwitch = { m -> s.log(m); if (s.kind == "code") s.lines += Line("tool", "↪ $m") }, onFail = { a, e -> markUnavailable(a, e) }, prepare = { a -> if (a.kind == ProviderKind.LOCAL_PHONE) s.action = "Thinking… (the first answer takes longer)" }, make = { a -> if (s.kind != "chat") real(a) else { val ready = if (a.kind == ProviderKind.LOCAL_PHONE) local.ready(a) else a; StreamingChat(ready, providerFor(ready)) { s.partial = it } } })
                 val code = s.kind == "code"
                 val ws = Workspace(s.dir)
                 val git = GitManager(ws.root)
                 val skills = SkillManager(skillsDir, s.dir)
                 val extras: List<ExtraTool> = if (code) listOf(GitStatusTool(git), GitDiffTool(git), GitCommitTool(git)) + (if (skills.enabled().isNotEmpty()) listOf(LoadSkillTool(skills)) else emptyList()) else emptyList()
-                AgentEngine(provider, ws, extras, if (code) skills.promptIndex() else "", platform = platform()).run(s.history, text, s.mode, approve = { desc ->
+                AgentEngine(provider, ws, extras, if (code) skills.promptIndex() else "", platform = platform()).also { it.images = files.images }.run(s.history, files.forModel(text), s.mode, approve = { desc ->
                     if (config.autoEdit && (desc.startsWith("Create ") || desc.startsWith("Overwrite ") || desc.startsWith("Edit "))) return@run true
                     val a = PendingApproval(UUID.randomUUID().toString(), desc, CompletableDeferred()); s.approval = a; s.action = "Waiting for your approval"
                     try { a.result.await() } finally { s.approval = null }
@@ -210,13 +230,13 @@ class DState(
     private fun snapshot(dir: File): Map<String, Pair<Long, Long>> = dir.walkTopDown().onEnter { it.name !in setOf(".git", ".mobileaicoder", "node_modules", ".gemini", ".claude") }.filter { it.isFile }.take(5000)
         .associate { it.relativeTo(dir).path.replace(File.separatorChar, '/') to (it.lastModified() to it.length()) }
 
-    private fun sendWithEngine(s: DSession, text: String) {
+    private fun sendWithEngine(s: DSession, text: String, files: Attachments) {
         val e = Engines.byId(s.engine) ?: error("Unknown engine")
         val exe = Engines.find(e.command, engineDirs ?: Engines.defaultSearch())
             ?: throw IllegalArgumentException("${e.label} is not installed yet. Open the Login tab → Code engines → Install.")
         val used = File(s.dir, ".mobileaicoder/used-${e.id}"); val again = used.isFile   // only continue a chat this tool itself has started here
         val cmd = Engines.launch(exe, Engines.runArgs(e, config.autoEdit, s.mode == Mode.PLAN, again, s.kind == "chat"))
-        s.lines += Line("user", text); s.running = true; s.action = "${e.label} is working…"; s.changed.clear()
+        s.lines += Line("user", files.shown(text)); s.running = true; s.action = "${e.label} is working…"; s.changed.clear()
         s.log("Engine: ${e.label} (${exe.name}); " + (if (s.kind == "chat") "chat only" else if (config.autoEdit && s.mode != Mode.PLAN) "may edit files" else "read-only plan") + if (again) "; continuing the chat" else "")
         s.job = scope.launch(Dispatchers.IO) {
             var produced = false
@@ -230,7 +250,7 @@ class DState(
                 val errText = StringBuilder()
                 Thread { runCatching { p.errorStream.bufferedReader().forEachLine { if (errText.length < 4000) errText.appendLine(it) } } }.apply { isDaemon = true; name = "bg-engine-err"; start() }
                 // the question goes in through stdin, never on the command line
-                runCatching { p.outputStream.use { it.write(text.toByteArray(Charsets.UTF_8)) } }
+                runCatching { p.outputStream.use { it.write(files.forTool(text).toByteArray(Charsets.UTF_8)) } }
                 val plain = StringBuilder()
                 p.inputStream.bufferedReader().forEachLine { line ->
                     if (e.id == "claude") {
@@ -239,8 +259,18 @@ class DState(
                         val r = Engines.parseClaude(line, s.dir); if (r.lines.isNotEmpty()) s.partial = ""
                         r.lines.forEach { s.lines += it; produced = true; if (it.kind == "tool") { s.action = it.text.removePrefix("▸ ").take(60); s.log("Tool: " + it.text.removePrefix("▸ ").take(50)) } }
                         s.changed += r.changed
-                    } else if (line.isNotBlank() || plain.isNotEmpty()) plain.appendLine(line)
+                    } else {
+                        val g = Engines.parseGemini(line, s.dir)
+                        if (g == null) { if (line.isNotBlank() || plain.isNotEmpty()) plain.appendLine(line) }
+                        else {
+                            g.text?.let { s.partial += it }
+                            g.tool?.let { if (s.partial.isNotBlank()) { s.lines += Line("ai", s.partial.trim()); produced = true }; s.partial = ""; s.lines += Line("tool", it); s.action = it.removePrefix("▸ ").take(60) }
+                            g.changed?.let { s.changed += it }
+                            g.error?.let { s.log("Gemini: " + it.take(80)) }
+                        }
+                    }
                 }
+                if (e.id != "claude" && s.partial.isNotBlank()) { s.lines += Line("ai", s.partial.trim()); produced = true; s.partial = "" }
                 if (e.id != "claude" && plain.isNotBlank()) { s.lines += Line("ai", plain.toString().trim()); produced = true }
                 val code = p.waitFor()
                 if (code == 0) { runCatching { used.parentFile.mkdirs(); used.writeText("1") }; broken.remove(e.id) }
@@ -284,6 +314,36 @@ class DState(
         return f
     }
 
+    // ---------- team: a lead AI divides the work, members do their part, the lead finishes it ----------
+    private fun teamAi(s: DSession): TeamAi {
+        if (s.engine != "builtin") {
+            val e = Engines.byId(s.engine) ?: error("Unknown engine")
+            val exe = Engines.find(e.command, engineDirs ?: Engines.defaultSearch()) ?: throw IllegalArgumentException("${e.label} is not installed yet.")
+            return EngineTeamAi(e, exe, s, if (e.id == "gemini") geminiKey() else null)
+        }
+        val c = config
+        require(c.accounts.isNotEmpty()) { "Log in first: open the Login tab." }
+        val order = Router.chain(c.accounts, c.activeId, null, s.accountOverride, s.modelOverride, "", s.mode, RoutingConfig(auto = false, fallback = true), { isUnavailable(it) }, freeModel)
+        return AccountTeamAi(FallbackProvider(order, onSwitch = { s.log(it) }, onFail = { a, e -> markUnavailable(a, e) }, make = ::real), platform())
+    }
+
+    private fun sendWithTeam(s: DSession, text: String, files: Attachments) {
+        val ai = teamAi(s); val write = s.kind == "code" && s.mode != Mode.PLAN && config.autoEdit
+        s.lines += Line("user", files.shown(text)); s.running = true; s.action = "The team is planning…"; s.changed.clear(); s.team = emptyList()
+        s.job = scope.launch(Dispatchers.IO) {
+            try {
+                backupBeforeAi(s); val before = snapshot(s.dir)
+                Team(ai, s.dir, s.teamSize, write, s.kind == "code", { s.team = it }, { s.action = it }, { s.lines += it }).run(files.forTool(text))
+                if (s.kind == "code") {
+                    val after = snapshot(s.dir); s.changed += after.keys.filter { after[it] != before[it] }.sorted()
+                    if (s.changed.isNotEmpty()) s.lines += Line("summary", (if (File(s.dir, "index.html").isFile) "index.html" else s.changed.firstOrNull { it.endsWith(".html") }.orEmpty()) + "\n" + s.changed.joinToString(","))
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { AppLog.add("Team: ${e.message}"); s.lines += Line("error", "The team stopped: " + Engines.friendly(e.message.orEmpty())) }
+            finally { s.processes.clear(); s.running = false; s.action = ""; runCatching { SessionStore.save(s.dir, s.history, s.lines.map { StoredLine(it.kind, it.text) }) } }
+        }
+    }
+
     /** One click: gets Node.js if needed and installs the tool, all in the app's own folder. The page shows the progress. */
     fun installEngine(id: String) {
         val e = Engines.byId(id) ?: throw IllegalArgumentException("Unknown engine")
@@ -319,5 +379,5 @@ class DState(
         dirFor("code", project).let { d -> d.walkTopDown().onEnter { it.name != ".git" && it.name != ".mobileaicoder" }.filter { it.isFile }.take(500).map { it.relativeTo(d).path.replace(File.separatorChar, '/') to it.length() }.toList() }
     fun readProjectFile(project: String, path: String): String = Workspace(dirFor("code", project)).read(path, 200_000)
     fun folderOf(kind: String, name: String): File = dirFor(kind, name).also { it.mkdirs() }
-    fun close() { engineLogin?.cancel(); local.stop(); scope.cancel(); sites.values.forEach { it.close() } }
+    fun close() { engineLogin?.cancel(); terminals.values.forEach { it.close() }; local.stop(); scope.cancel(); sites.values.forEach { it.close() } }
 }

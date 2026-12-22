@@ -4,9 +4,14 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 
 sealed interface Msg {
-    data class User(val text: String) : Msg
+    data class User(val text: String, val images: List<Image> = emptyList()) : Msg
     data class Assistant(val text: String, val toolCalls: List<ToolCall>) : Msg
     data class ToolResult(val callId: String, val name: String, val content: String, val isError: Boolean) : Msg
+}
+
+/** A picture sent along with a message: the file it is in and its type, for example image/png. */
+data class Image(val path: String, val mime: String) {
+    fun base64(): String? = java.io.File(path).takeIf { it.isFile && it.length() < 8_000_000 }?.let { java.util.Base64.getEncoder().encodeToString(it.readBytes()) }
 }
 
 data class ToolCall(val id: String, val name: String, val args: JsonObject)

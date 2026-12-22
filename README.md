@@ -115,6 +115,8 @@ The computer version (Windows 10/11, macOS 11+, Linux x64) uses the same AI core
 - **Mac:** download for [Apple chip](https://github.com/Sjefke123/mobile-ai-coder-ultimate/raw/main/releases/desktop/mobile-ai-coder-mac-arm64.zip) or [Intel chip](https://github.com/Sjefke123/mobile-ai-coder-ultimate/raw/main/releases/desktop/mobile-ai-coder-mac-x64.zip), open the ZIP, then open the app. It is not signed by Apple, so macOS blocks it the first time; you decide in *System Settings → Privacy & Security* whether to open it.
 - **Linux:** [download](https://github.com/Sjefke123/mobile-ai-coder-ultimate/raw/main/releases/desktop/mobile-ai-coder-linux-x64.tar.gz), unpack, run `./mobile-ai-coder`. `./add-to-menu.sh` adds it to the start menu.
 
+New in 1.4.0: **Team** (several AIs work together), pictures and PDFs in chats, encrypted keys and an open terminal. Going back to a version before 1.4.0 means logging in with your keys again.
+
 New in 1.3.0: Dashboard, Local AI, Model Library, Projects (editor, undo, terminal, Git), Downloads, Update Center and Diagnostics. Repair or go back without opening the app: add `MAC_MODE=repair` or `MAC_MODE=rollback` to the install line (Linux/Mac: `curl … | MAC_MODE=rollback bash`; PowerShell: `$env:MAC_MODE='rollback'; irm … | iex`). What is and is not done: [docs/DESKTOP_PLAN.md](docs/DESKTOP_PLAN.md).
 
 Update: the **⟳ Update the app** button, or the **Update Mobile AI Coder** shortcut outside the app (made by the install line).

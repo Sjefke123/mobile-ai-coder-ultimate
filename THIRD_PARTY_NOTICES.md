@@ -6,3 +6,4 @@
 * **Eclipse Temurin / OpenJDK 21.0.5** (https://adoptium.net), GPL-2.0 with Classpath Exception. A reduced Java runtime is included in the desktop downloads; its licence texts are in `runtime/legal`. Source: https://github.com/adoptium/jdk21u.
 * **OpenJFX 21.0.5** (https://openjfx.io), GPL-2.0 with Classpath Exception. Not included; the desktop app downloads it from Maven Central for its own window when no Chrome-like browser is present.
 * **llama.cpp for the desktop app**: not included; the official release is downloaded from GitHub when the user installs a local model (MIT License).
+* **Apache PDFBox** (desktop app, reads text from PDF attachments), Apache License 2.0.

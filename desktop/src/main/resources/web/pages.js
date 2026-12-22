@@ -87,7 +87,7 @@ async function renderProjects() {
     return;
   }
   const name = P.project, d = await tryApi('/api/x/project?name=' + encodeURIComponent(name)); if (!d) return;
-  const view = h('div', { id: 'view' }), cmd = h('input', { placeholder: 'For example: ls, git status, python app.py', style: 'flex:1' }), out = h('pre', { class: 'log', style: 'display:none' }), msg = h('input', { placeholder: 'What did you change?', style: 'flex:1' });
+  const view = h('div', { id: 'view' }), msg = h('input', { placeholder: 'What did you change?', style: 'flex:1' });
   const open = async (path) => {
     const r = await tryApi('/api/x/project/file?name=' + encodeURIComponent(name) + '&path=' + encodeURIComponent(path)); if (!r) return;
     const ed = h('textarea', { class: 'editor', spellcheck: 'false' }); ed.value = r.text;
@@ -95,14 +95,12 @@ async function renderProjects() {
   };
   const diff = async (path) => { const r = await tryApi('/api/x/project/diff?name=' + encodeURIComponent(name) + '&path=' + encodeURIComponent(path)); if (!r) return;
     view.replaceChildren(card(h('strong', {}, 'Changes in ' + path), h('pre', { class: 'log' }, r.diff.split('\n').map(l => h('div', { class: l[0] === '+' ? 'add' : l[0] === '-' ? 'del' : '' }, l))))); view.scrollIntoView(); };
-  const run = async () => { out.style.display = ''; out.textContent = 'Running…'; const r = await tryApi('/api/x/project/run', { name, command: cmd.value }); out.textContent = r ? r.output : ''; };
-  cmd.addEventListener('keydown', (e) => { if (e.key === 'Enter') run(); });
   show('projects', page(name,
     h('div', { class: 'row' }, h('button', { class: 'link', onclick: () => { P.project = null; renderProjects(); } }, '← All projects'), h('button', { class: 'primary', onclick: () => { tab = 'code'; openSession('code', name); } }, 'Work with AI'), h('button', { class: 'ghost', onclick: () => tryApi('/api/folder', { kind: 'code', name }) }, 'Open folder')),
     d.changes && d.changes.length ? card(h('strong', {}, 'Changed since the last backup'), d.changes.map(c => h('div', { class: 'row' }, h('span', { class: 'muted', style: 'width:70px' }, c.what), h('span', { style: 'flex:1' }, c.path), h('button', { class: 'link', onclick: () => diff(c.path) }, 'Compare'))),
       h('div', {}, h('button', { class: 'ghost', onclick: async () => { if (!confirm('Put the project back the way it was before the last change?\n\nThe current files are backed up first.')) return; const r = await tryApi('/api/x/project/undo', { name }); if (r) { toast(r.files + ' files put back'); renderProjects(); } } }, 'Undo these changes'))) : null,
     card(h('strong', {}, 'Files'), !d.files.length && h('span', { class: 'muted' }, 'Empty. Ask the AI to make something.'), d.files.map(f => h('div', { class: 'item', onclick: () => open(f.path) }, h('span', {}, f.path), h('span', { class: 'muted' }, f.size + ' B')))), view,
-    card(h('strong', {}, 'Terminal'), h('span', { class: 'muted' }, 'Runs on your computer, inside this project folder. Only run commands you understand.'), h('div', { class: 'row' }, cmd, h('button', { class: 'ghost', onclick: run }, 'Run')), out),
+    terminalCard(name),
     card(h('strong', {}, 'Git' + (d.branch ? ' · ' + d.branch : '')), d.git ? h('pre', { class: 'log' }, d.git.join('\n')) : h('span', { class: 'muted' }, 'Not started yet. The first save starts it.'), h('div', { class: 'row' }, msg, h('button', { class: 'ghost', onclick: async () => { const r = await tryApi('/api/x/project/commit', { name, message: msg.value }); if (r) { toast(r.message); renderProjects(); } } }, 'Save version (commit)'))),
     card(h('strong', {}, 'Backups'), h('span', { class: 'muted' }, d.backups.length + ' kept. One is made before every time the AI works.'), h('div', {}, h('button', { class: 'ghost', onclick: async () => { if (await tryApi('/api/x/project/backup', { name })) { toast('Backup made ✓'); renderProjects(); } } }, 'Back up now')),
       d.backups.map(b => h('div', { class: 'row' }, h('span', { style: 'flex:1' }, b), h('button', { class: 'link', onclick: async () => { if (!confirm('Go back to the backup of ' + b + '?\n\nThe current files are backed up first.')) return; const r = await tryApi('/api/x/project/undo', { name, backup: b }); if (r) { toast(r.files + ' files put back'); renderProjects(); } } }, 'Restore'))))));
@@ -111,12 +109,30 @@ async function renderProjects() {
 // ---- files attached to a message ----
 let attached = [];
 function paintAttached() { const box = $('#attached'); if (box) box.replaceChildren(...attached.map((f, i) => h('button', { class: 'chip', title: 'Remove', onclick: () => { attached.splice(i, 1); paintAttached(); } }, f.name + ' ✕'))); }
-async function addFiles(input) {
-  for (const f of input.files) {
-    if (f.size > 200000) { toast(f.name + ' is too big (200 KB at most)'); continue; }
-    const text = await f.text(); if (text.includes('\u0000')) { toast(f.name + ' is not a text file'); continue; }
-    attached.push({ name: f.name, text });
+function addFiles(list) {
+  for (const f of list) {
+    if (attached.length >= 6) return toast('At most 6 files at once');
+    if (f.size > 8000000) { toast(f.name + ' is too big (8 MB at most)'); continue; }
+    const r = new FileReader(); r.onload = () => { attached.push({ name: f.name || 'picture.png', data: String(r.result).split(',')[1] || '' }); paintAttached(); }; r.readAsDataURL(f);
   }
-  input.value = ''; paintAttached();
 }
-const withFiles = (text) => text + attached.map(f => '\n\nFile ' + f.name + ':\n```\n' + f.text.replace(/```/g, "'''") + '\n```').join('');
+// a screenshot can be pasted, and files can be dropped on the window
+window.addEventListener('paste', (e) => { if ($('#composer') && e.clipboardData.files.length) { e.preventDefault(); addFiles(e.clipboardData.files); } });
+window.addEventListener('dragover', (e) => e.preventDefault());
+window.addEventListener('drop', (e) => { e.preventDefault(); if ($('#composer') && e.dataTransfer.files.length) addFiles(e.dataTransfer.files); });
+
+// ---- terminal ----
+function terminalCard(name) {
+  const screen = h('pre', { class: 'log term' }), line = h('input', { id: 'termline', placeholder: 'Type a command and press Enter', style: 'flex:1', spellcheck: 'false', autocomplete: 'off' });
+  let from = 0, past = [], at = 0;
+  const read = async () => {
+    if (!screen.isConnected) return;
+    try { const r = await api('/api/x/term?name=' + encodeURIComponent(name) + '&from=' + from); if (r.text) { screen.append(r.text); if (screen.textContent.length > 120000) screen.textContent = screen.textContent.slice(-80000); screen.scrollTop = screen.scrollHeight; } from = r.next; } catch (e) { }
+    setTimeout(read, 400);
+  };
+  const send = async () => { const v = line.value; line.value = ''; if (v) { past.push(v); at = past.length; screen.append('$ ' + v + '\n'); } await tryApi('/api/x/term/send', { name, line: v }); };
+  line.addEventListener('keydown', (e) => { if (e.key === 'Enter') send(); else if (e.key === 'ArrowUp' && at > 0) { line.value = past[--at]; e.preventDefault(); } else if (e.key === 'ArrowDown' && at < past.length) line.value = past[++at] || ''; });
+  setTimeout(read, 50);
+  return card(h('strong', {}, 'Terminal'), h('span', { class: 'muted' }, 'A shell that stays open in this project folder, on your computer. Only run commands you understand.'), screen,
+    h('div', { class: 'row' }, line, h('button', { class: 'ghost', onclick: send }, 'Run'), h('button', { class: 'link', onclick: async () => { if (await tryApi('/api/x/term/restart', { name })) { from = 0; screen.textContent = ''; } } }, 'Stop / restart')));
+}

@@ -56,10 +56,10 @@ object Engines {
         "claude" -> buildList {
             addAll(listOf("-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--permission-mode", if (chat) "default" else if (plan || !autoEdit) "plan" else "acceptEdits"))
             if (continueChat) add("--continue")
-            if (chat) addAll(listOf("--tools", "WebSearch", "--allowedTools", "WebSearch", "--strict-mcp-config"))   // a plain chat: it may look things up, but not touch files or run commands
+            if (chat) addAll(listOf("--tools", "Read,WebSearch", "--allowedTools", "WebSearch", "--strict-mcp-config"))   // a plain chat: it may look things up, but not touch files or run commands
         }
         else -> buildList {   // gemini: the question comes in through stdin, this fixed text is added after it. The folder is the user's own project, made by this app.
-            addAll(listOf("--skip-trust", "--approval-mode", if (chat || plan || !autoEdit) "plan" else "auto_edit"))
+            addAll(listOf("--skip-trust", "--output-format", "stream-json", "--approval-mode", if (chat || plan || !autoEdit) "plan" else "auto_edit"))
             if (continueChat) addAll(listOf("--resume", "latest"))
             addAll(listOf("-p", if (chat) "Answer the message above." else "Do what is asked above. Work in the current folder."))
         }
@@ -68,6 +68,27 @@ object Engines {
     class Parsed(val lines: List<Line>, val changed: List<String> = emptyList())
 
     private fun JsonObject.str(k: String) = this[k]?.jsonPrimitive?.contentOrNull
+
+    class GeminiEvent(val text: String? = null, val tool: String? = null, val changed: String? = null, val error: String? = null)
+
+    /** One line of Gemini CLI's stream-json output; null when the line is not one of its events. */
+    fun parseGemini(line: String, root: File): GeminiEvent? {
+        if (!line.startsWith("{")) return null
+        val o = runCatching { Json.parseToJsonElement(line).jsonObject }.getOrNull() ?: return null
+        return when (o.str("type")) {
+            "message" -> GeminiEvent(text = if (o.str("role") == "assistant") o.str("content") else null)
+            "tool_use" -> {
+                val input = o["parameters"] as? JsonObject
+                val target = input?.str("file_path") ?: input?.str("path") ?: input?.str("command") ?: input?.str("pattern") ?: ""
+                val name = o.str("tool_name").orEmpty()
+                val file = if (name in setOf("write_file", "replace")) input?.str("file_path")?.let { fp -> runCatching { File(fp).let { if (it.isAbsolute) it.relativeTo(root) else it }.path.replace(File.separatorChar, '/') }.getOrNull()?.takeIf { !it.startsWith("..") } } else null
+                GeminiEvent(tool = "▸ $name ${target.take(120)}".trim(), changed = file)
+            }
+            "error" -> GeminiEvent(error = o.str("message"))
+            "init", "tool_result", "result" -> GeminiEvent()
+            else -> null
+        }
+    }
 
     /** The next few words of an answer that is still being written, or null when the line is something else. */
     fun partialText(line: String): String? {

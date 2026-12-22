@@ -12,7 +12,14 @@ class AnthropicProvider(private val baseUrl: String, private val apiKey: String,
             var i = 0
             while (i < history.size) {
                 when (val m = history[i]) {
-                    is Msg.User -> addJsonObject { put("role", "user"); put("content", m.text) }
+                    is Msg.User -> addJsonObject {
+                        put("role", "user")
+                        val pictures = m.images.mapNotNull { i -> i.base64()?.let { i.mime to it } }
+                        if (pictures.isEmpty()) put("content", m.text) else putJsonArray("content") {
+                            pictures.forEach { (mime, data) -> addJsonObject { put("type", "image"); putJsonObject("source") { put("type", "base64"); put("media_type", mime); put("data", data) } } }
+                            addJsonObject { put("type", "text"); put("text", m.text) }
+                        }
+                    }
                     is Msg.Assistant -> addJsonObject {
                         put("role", "assistant")
                         putJsonArray("content") {

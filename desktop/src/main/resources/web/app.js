@@ -74,11 +74,12 @@ function renderMain() {
   if (tab === 'code') { const eng = h('select', { id: 'engine', title: 'Which AI tool does the work', onchange: async (e) => { try { await api('/api/session/engine', { kind: 'code', name, engine: e.target.value }); if (sess) sess.engine = e.target.value; fillEngine(e.target); } catch (er) { toast(er.message); } } }); fillEngine(eng); head.append(eng); if (!E.length) loadEngines(); }
   if (tab === 'code') head.append(h('label', { class: 'row muted' }, h('input', { type: 'checkbox', id: 'plan', onchange: (e) => api('/api/session/mode', { kind: 'code', name, plan: e.target.checked }) }), 'Plan only'), h('button', { class: 'ghost', onclick: () => api('/api/folder', { kind: 'code', name }).then(r => toast('Folder: ' + r.path)) }, 'Open folder'));
   if (tab === 'code') head.append(h('button', { class: 'ghost', onclick: () => { P.project = name; go('projects'); } }, 'Files and tools'));
+  head.append(h('select', { id: 'team', title: 'Let several AIs work together', onchange: async (e) => { const size = Number(e.target.value); if (size && !confirm('Team of ' + size + '?\n\nA lead divides the work, the helpers work at the same time and the lead checks the result. This uses several times more of your credit or plan.')) { e.target.value = '0'; return; } await tryApi('/api/x/team', { kind: kind(), name, size }); } }, [[0, 'Team: off'], [2, 'Team of 2'], [3, 'Team of 3'], [4, 'Team of 4']].map(([v, l]) => h('option', { value: v }, l))));
   head.append(h('button', { class: 'ghost', onclick: () => tryApi('/api/x/export', { kind: kind(), name }).then(r => r && toast('Saved: ' + r.path)) }, 'Export'));
   const msgs = h('div', { id: 'msgs' });
-  const pick = h('input', { type: 'file', multiple: true, style: 'display:none', onchange: (e) => addFiles(e.target) });
-  const comp = h('div', { id: 'composer' }, pick, h('button', { class: 'ghost', title: 'Add text or code files', onclick: () => pick.click() }, '📎'), h('textarea', { id: 'input', placeholder: tab === 'code' ? 'Describe what to build or fix…' : 'Message…', onkeydown: (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }, oninput: (e) => { e.target.style.height = '46px'; e.target.style.height = Math.min(160, e.target.scrollHeight) + 'px'; } }), h('button', { class: 'primary', id: 'sendbtn', onclick: send }, 'Send'));
-  main.replaceChildren(head, msgs, h('div', { id: 'status', class: 'status' }), h('div', { id: 'attached', class: 'row' }), comp);
+  const pick = h('input', { type: 'file', multiple: true, style: 'display:none', accept: '.pdf,image/*,text/*,.md,.json,.js,.ts,.py,.kt,.java,.c,.cpp,.h,.cs,.go,.rs,.php,.rb,.sh,.html,.css,.xml,.yml,.yaml,.toml,.csv,.log,.sql,.swift', onchange: (e) => { addFiles(e.target.files); e.target.value = ''; } });
+  const comp = h('div', { id: 'composer' }, pick, h('button', { class: 'ghost', title: 'Add pictures, PDFs or code files (you can also paste or drop them)', onclick: () => pick.click() }, '📎'), h('textarea', { id: 'input', placeholder: tab === 'code' ? 'Describe what to build or fix…' : 'Message…', onkeydown: (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }, oninput: (e) => { e.target.style.height = '46px'; e.target.style.height = Math.min(160, e.target.scrollHeight) + 'px'; } }), h('button', { class: 'primary', id: 'sendbtn', onclick: send }, 'Send'));
+  main.replaceChildren(head, h('div', { id: 'board' }), msgs, h('div', { id: 'status', class: 'status' }), h('div', { id: 'attached', class: 'row' }), comp);
   sessJson = ''; paintAttached(); paint(); $('#input').focus();
 }
 function fillEngine(sel) {
@@ -94,9 +95,9 @@ async function chooseAi() {
   } catch (e) { toast(e.message); }
 }
 async function send() {
-  const name = cur[tab === 'code' ? 'code' : 'chats']; const ta = $('#input'); const text = ta.value.trim(); if (!text || !name) return;
+  const name = cur[tab === 'code' ? 'code' : 'chats']; const ta = $('#input'); const text = ta.value.trim(); if ((!text && !attached.length) || !name) return;
   ta.value = ''; ta.style.height = '46px';
-  try { await api('/api/session/send', { kind: kind(), name, text: withFiles(text) }); attached = []; paintAttached(); } catch (e) { toast(e.message); ta.value = text; }
+  try { await api('/api/session/send', { kind: kind(), name, text, files: attached }); attached = []; paintAttached(); } catch (e) { toast(e.message); ta.value = text; }
   poll();
 }
 async function stop() { await api('/api/session/stop', { kind: kind(), name: cur[tab === 'code' ? 'code' : 'chats'] }); }
@@ -116,7 +117,9 @@ function paint() {
     kids.push(l.k === 'ai' ? h('div', { class: 'msg ai' }, markdown(l.t), h('button', { class: 'link copy', onclick: () => copyText(l.t) }, 'Copy')) : h('div', { class: 'msg ' + l.k }, l.k === 'user' ? markdown(l.t) : l.t));
   });
   if (sess.partial) kids.push(h('div', { class: 'msg ai' }, markdown(sess.partial)));
-  msgs.replaceChildren(...kids); if (nearBottom) msgs.scrollTop = msgs.scrollHeight;
+  msgs.replaceChildren(...kids); const tm = $('#team'); if (tm && document.activeElement !== tm) tm.value = String(sess.teamSize || 0);
+  const board = $('#board'); if (board) board.replaceChildren(...(sess.running && sess.team.length ? sess.team.map(m => h('div', { class: 'member ' + m.status, title: m.task }, m.status === 'working' ? h('div', { class: 'spin' }) : h('span', {}, m.status === 'done' ? '✓' : m.status === 'failed' ? '✕' : '…'), h('strong', {}, m.name), h('span', { class: 'muted' }, m.task.slice(0, 60)))) : []));
+  if (nearBottom) msgs.scrollTop = msgs.scrollHeight;
   const st = $('#status'); if (st) st.replaceChildren(...(sess.running ? [h('div', { class: 'spin' }), sess.action || 'Working…'] : []));
   const b = $('#sendbtn'); if (b) { b.textContent = sess.running ? 'Stop' : 'Send'; b.onclick = sess.running ? stop : send; }
   const eg = $('#engine'); if (eg && document.activeElement !== eg) { if (!E.length || eg.options.length !== E.length + 1) fillEngine(eg); eg.value = sess.engine; }

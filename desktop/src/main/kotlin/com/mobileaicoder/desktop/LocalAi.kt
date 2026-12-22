@@ -79,7 +79,7 @@ class LocalAi(
     private fun windowsPath(pb: ProcessBuilder) { if (Os.windows) { val k = pb.environment().keys.firstOrNull { it.equals("PATH", true) } ?: "PATH"; pb.environment()[k] = File(System.getProperty("java.home"), "bin").path + ";" + pb.environment()[k].orEmpty() } }
     private fun graphics(): String {
         val e = exe() ?: return "shown after the first local AI is installed"
-        val lines = quick(e, "--list-devices")?.second?.lines()?.dropWhile { "Available devices" !in it }?.drop(1)?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
+        val lines = quick(e, "--list-devices")?.second?.lines()?.dropWhile { "Available devices" !in it }?.drop(1)?.map { it.trim() }?.filter { it.isNotEmpty() && it != "(none)" }.orEmpty()
         return lines.joinToString("; ").ifEmpty { "no usable graphics card found; the processor is used" }
     }
     fun programCheck(): Pair<Boolean, String> {

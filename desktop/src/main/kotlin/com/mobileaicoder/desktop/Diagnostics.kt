@@ -14,6 +14,8 @@ object Diagnostics {
         val writable = runCatching { probe.writeText("x"); probe.delete() }.getOrDefault(false)
         add(Check("Your files folder", writable, state.homeDir.path + if (writable) "" else " cannot be written to"))
         add(state.configProblem?.let { Check("Settings file", false, it, "config", "Restore the last good copy") } ?: Check("Settings file", true, "Readable"))
+        val locked = state.cfg().accounts.any { state.secrets.isSealed(it.apiKey) }
+        add(Check("Your keys", !locked, if (locked) "Some keys cannot be unlocked (is the keyring locked?). Log in to the system and start the app again." else if (state.secrets.store == "not used yet") "No keys saved yet" else "Encrypted; the main key is kept in " + state.secrets.storeName))
         val partial = state.local.partialFiles()
         add(Check("Unfinished downloads", partial.isEmpty(), if (partial.isEmpty()) "None" else partial.joinToString { "${it.name} (${it.length() / 1_000_000} MB)" }, partial.takeIf { it.isNotEmpty() }?.let { "partial" }, "Delete them", ask = true))
         val bad = state.local.modelsDir.listFiles()?.filter { it.name.endsWith(".gguf") && !LocalModels.looksLikeGguf(it) }.orEmpty()
