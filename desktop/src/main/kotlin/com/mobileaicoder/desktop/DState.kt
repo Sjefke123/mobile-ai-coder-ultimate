@@ -49,6 +49,7 @@ class DState(
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
     val engineDirs: List<File>? = null,
     mediaPollMs: Long = 8_000,
+    localAi: LocalAi? = null,
 ) {
     private val json = Json { ignoreUnknownKeys = true; prettyPrint = true }
     private val configFile = File(dataDir, "config.json")
@@ -57,10 +58,17 @@ class DState(
     val skillsDir = File(dataDir, "skills").also { it.mkdirs() }
     private val sessions = HashMap<String, DSession>()
     private val unavailable = HashMap<String, Pair<Long, String>>()
+    val local: LocalAi = localAi ?: LocalAi(dataDir, onInstalled = ::localInstalled)
+    /** A downloaded model becomes a normal choice in every chat. It only becomes the standard AI when there is nothing else. */
+    fun localInstalled(m: com.mobileaicoder.local.LocalModelSpec) {
+        val before = config.activeId
+        if (config.accounts.none { it.kind == ProviderKind.LOCAL_PHONE && it.model == m.id }) { addWithoutCheck(local.account(m)); if (before != null) setActive(before) }
+    }
+    private fun real(a: Account): AiProvider = if (a.kind == ProviderKind.LOCAL_PHONE) providerFor(local.ready(a)) else providerFor(a)
     val media = MediaStudio(File(homeDir, "media"), scope, mediaPollMs)
     @Volatile var updateInfo: Pair<String, String>? = null
     @Volatile private var config: Config = load()
-    fun anyRunning() = installing() || media.anyRunning() || synchronized(this) { sessions.values.any { it.running } }
+    fun anyRunning() = local.isBusy() || installing() || media.anyRunning() || synchronized(this) { sessions.values.any { it.running } }
     val freeModel = "meta-llama/llama-3.3-70b-instruct:free"
 
     // ---------- config (keys are stored in a file only the current user can read) ----------
@@ -105,7 +113,7 @@ class DState(
         return sessions.getOrPut("$kind:$safe") {
             val s = DSession(kind, safe, dirFor(kind, safe).also { it.mkdirs() })
             val (h, l) = SessionStore.load(s.dir); s.history.addAll(h); s.lines.addAll(l.map { Line(it.kind, it.text) })
-            if (kind == "code") s.engine = runCatching { s.engineFile().readText().trim() }.getOrNull()?.takeIf { it == "builtin" || Engines.byId(it) != null } ?: "builtin"
+            s.engine = runCatching { s.engineFile().readText().trim() }.getOrNull()?.takeIf { it == "builtin" || Engines.byId(it) != null } ?: "builtin"
             s
         }
     }
@@ -114,7 +122,7 @@ class DState(
     @Synchronized fun delete(kind: String, name: String) { sessions.remove("$kind:$name")?.job?.cancel(); dirFor(kind, name).deleteRecursively() }
 
     fun stop(s: DSession) { s.job?.cancel(); s.approval?.result?.complete(false); s.process?.let { p -> p.descendants().forEach { it.destroyForcibly() }; p.destroyForcibly() } }
-    fun setEngine(s: DSession, id: String) { require(s.kind == "code") { "Engines are for Code projects" }; require(id == "builtin" || Engines.byId(id) != null) { "Unknown engine" }; s.engine = id; runCatching { s.engineFile().also { it.parentFile.mkdirs() }.writeText(id) } }
+    fun setEngine(s: DSession, id: String) { require(id == "builtin" || Engines.byId(id) != null) { "Unknown engine" }; s.engine = id; runCatching { s.engineFile().also { it.parentFile.mkdirs() }.writeText(id) } }
     fun answer(s: DSession, id: String, allow: Boolean) { s.approval?.takeIf { it.id == id }?.result?.complete(allow) }
     fun choose(s: DSession, accountId: String?, model: String?) { s.accountOverride = accountId?.takeIf { it.isNotBlank() }; s.modelOverride = model?.takeIf { it.isNotBlank() } }
 
@@ -124,7 +132,9 @@ class DState(
     fun send(s: DSession, text: String) {
         if (s.running || text.isBlank()) return
         val c = config
-        if (s.kind == "code" && s.engine != "builtin") return sendWithEngine(s, text)
+        // Only logged in to Claude Code / Gemini CLI? Then that login does the work, in Chats as well as in Code.
+        if (s.engine == "builtin" && s.accountOverride == null && c.accounts.all { it.kind == ProviderKind.LOCAL_PHONE }) (readyEngines ?: run { engines(); readyEngines })?.firstOrNull()?.let { setEngine(s, it) }
+        if (s.engine != "builtin") return sendWithEngine(s, text)
         require(c.accounts.isNotEmpty()) { "Log in first: open the Login tab." }
         val explicit = s.accountOverride?.let { id -> c.accounts.any { it.id == id } } == true
         if (s.accountOverride != null && !explicit) { s.accountOverride = null; s.modelOverride = null }
@@ -134,7 +144,7 @@ class DState(
         s.job = scope.launch {
             val mark = s.history.size
             try {
-                val provider = FallbackProvider(order, onSwitch = { m -> s.log(m); if (s.kind == "code") s.lines += Line("tool", "↪ $m") }, onFail = { a, e -> markUnavailable(a, e) }, make = providerFor)
+                val provider = FallbackProvider(order, onSwitch = { m -> s.log(m); if (s.kind == "code") s.lines += Line("tool", "↪ $m") }, onFail = { a, e -> markUnavailable(a, e) }, prepare = { a -> if (a.kind == ProviderKind.LOCAL_PHONE) s.action = "Thinking… (the first answer takes longer)" }, make = ::real)
                 val code = s.kind == "code"
                 val ws = Workspace(s.dir)
                 val git = GitManager(ws.root)
@@ -172,7 +182,8 @@ class DState(
 
     // ---------- real coding tools (Claude Code, Gemini CLI) ----------
     val installLog = java.util.concurrent.ConcurrentHashMap<String, String>()   // engine id -> last line of the install; "done" or "failed: …" at the end
-    fun engines(): List<EngineInfo> = Engines.all.map { Engines.inspect(it, engineDirs ?: Engines.defaultSearch()) }
+    @Volatile var readyEngines: List<String>? = null; private set      // installed and logged in; null = not looked yet
+    fun engines(): List<EngineInfo> = Engines.all.map { Engines.inspect(it, engineDirs ?: Engines.defaultSearch()) }.also { l -> readyEngines = l.filter { engineReady(it) }.map { it.engine.id } }
 
     private fun snapshot(dir: File): Map<String, Pair<Long, Long>> = dir.walkTopDown().onEnter { it.name !in setOf(".git", ".mobileaicoder", "node_modules", ".gemini", ".claude") }.filter { it.isFile }.take(5000)
         .associate { it.relativeTo(dir).path.replace(File.separatorChar, '/') to (it.lastModified() to it.length()) }
@@ -182,9 +193,9 @@ class DState(
         val exe = Engines.find(e.command, engineDirs ?: Engines.defaultSearch())
             ?: throw IllegalArgumentException("${e.label} is not installed yet. Open the Login tab → Code engines → Install.")
         val used = File(s.dir, ".mobileaicoder/used-${e.id}"); val again = used.isFile   // only continue a chat this tool itself has started here
-        val cmd = Engines.launch(exe, Engines.runArgs(e, config.autoEdit, s.mode == Mode.PLAN, again))
+        val cmd = Engines.launch(exe, Engines.runArgs(e, config.autoEdit, s.mode == Mode.PLAN, again, s.kind == "chat"))
         s.lines += Line("user", text); s.running = true; s.action = "${e.label} is working…"; s.changed.clear()
-        s.log("Engine: ${e.label} (${exe.name}); " + (if (config.autoEdit && s.mode != Mode.PLAN) "may edit files" else "read-only plan") + if (again) "; continuing the chat" else "")
+        s.log("Engine: ${e.label} (${exe.name}); " + (if (s.kind == "chat") "chat only" else if (config.autoEdit && s.mode != Mode.PLAN) "may edit files" else "read-only plan") + if (again) "; continuing the chat" else "")
         s.job = scope.launch(Dispatchers.IO) {
             var produced = false
             val before = snapshot(s.dir)
@@ -208,7 +219,8 @@ class DState(
                 if (e.id != "claude" && plain.isNotBlank()) { s.lines += Line("ai", plain.toString().trim()); produced = true }
                 val code = p.waitFor()
                 if (code == 0) runCatching { used.parentFile.mkdirs(); used.writeText("1") }
-                val after = snapshot(s.dir); s.changed += after.keys.filter { after[it] != before[it] }.sorted()   // also finds files made by a tool that does not report them
+                if (s.kind == "code") { val after = snapshot(s.dir); s.changed += after.keys.filter { after[it] != before[it] }.sorted()   // also finds files made by a tool that does not report them
+                } else s.changed.clear()
                 if (code != 0 && s.job?.isActive == true) s.lines += Line("error", Engines.friendly(errText.toString().trim().ifBlank { "${e.label} stopped with code $code." }))
                 else if (!produced && s.job?.isActive == true) s.lines += Line("error", "${e.label} gave no answer." + errText.toString().trim().takeIf { it.isNotEmpty() }?.let { "\n" + Engines.friendly(it) }.orEmpty())
                 if (s.changed.isNotEmpty()) {
@@ -257,5 +269,5 @@ class DState(
         dirFor("code", project).let { d -> d.walkTopDown().onEnter { it.name != ".git" && it.name != ".mobileaicoder" }.filter { it.isFile }.take(500).map { it.relativeTo(d).path.replace(File.separatorChar, '/') to it.length() }.toList() }
     fun readProjectFile(project: String, path: String): String = Workspace(dirFor("code", project)).read(path, 200_000)
     fun folderOf(kind: String, name: String): File = dirFor(kind, name).also { it.mkdirs() }
-    fun close() { engineLogin?.cancel(); scope.cancel(); sites.values.forEach { it.close() } }
+    fun close() { engineLogin?.cancel(); local.stop(); scope.cancel(); sites.values.forEach { it.close() } }
 }

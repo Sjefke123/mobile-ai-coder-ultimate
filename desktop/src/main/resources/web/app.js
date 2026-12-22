@@ -68,11 +68,12 @@ function renderMain() {
   if (tab === 'settings') return renderSettings();
   const name = cur[tab === 'code' ? 'code' : 'chats'];
   const main = $('#main');
-  if (!S.accounts.length && tab === 'chats') { main.replaceChildren(h('div', { class: 'page' }, h('h1', {}, 'Welcome'), h('p', { class: 'muted' }, 'Connect an AI first: open the Login tab and pick how you want to log in.'), h('div', {}, h('button', { class: 'primary', onclick: () => { tab = 'login'; renderSide(); renderMain(); } }, 'Go to Login')))); return; }
+  if (!S.accounts.length && !S.readyEngines.length && tab === 'chats') { main.replaceChildren(h('div', { class: 'page' }, h('h1', {}, 'Welcome'), h('p', { class: 'muted' }, 'Pick one: a free AI on this computer, or log in to Claude, Gemini and others.'), h('div', { class: 'row' }, h('button', { class: 'primary', onclick: async () => { tab = 'login'; renderSide(); renderMain(); await pollLocal(); const m = LM && LM.models.find(x => x.best && x.category === 'Chat'); if (m) installLocal(m); } }, 'Download a free AI (no login)'), h('button', { class: 'primary', onclick: () => { tab = 'login'; renderSide(); renderMain(); } }, 'Go to Login')))); return; }
   if (!name) { main.replaceChildren(h('div', { class: 'empty' }, h('h2', {}, tab === 'code' ? 'What do you want to make?' : 'What do you want to talk about?'), h('button', { class: 'primary', onclick: tab === 'code' ? newProject : newChat }, tab === 'code' ? '+ New project' : '+ New chat'))); return; }
   const aiSel = h('select', { id: 'ai', onchange: chooseAi });
   aiSel.append(h('option', { value: '|' }, 'AI: Automatic (recommended)'));
-  S.accounts.forEach(a => { if (a.kind === 'OPENROUTER') OR_MODELS.forEach(([l, m]) => aiSel.append(h('option', { value: a.id + '|' + m }, l + ' (OpenRouter)'))); else aiSel.append(h('option', { value: a.id + '|' }, a.label + ' · ' + a.model)); });
+  S.accounts.forEach(a => { if (a.kind === 'OPENROUTER') OR_MODELS.forEach(([l, m]) => aiSel.append(h('option', { value: a.id + '|' + m }, l + ' (OpenRouter)'))); else aiSel.append(h('option', { value: a.id + '|' }, a.kind === 'LOCAL_PHONE' ? a.label : a.label + ' · ' + a.model)); });
+  if (tab === 'chats') S.readyEngines.forEach(e => aiSel.append(h('option', { value: 'engine:' + e.id + '|' }, e.label + ' (your own login)')));
   const head = h('div', { class: 'head' }, h('h2', { id: 'title' }, name), aiSel);
   if (tab === 'code') { const eng = h('select', { id: 'engine', title: 'Which AI tool does the work', onchange: async (e) => { try { await api('/api/session/engine', { kind: 'code', name, engine: e.target.value }); if (sess) sess.engine = e.target.value; fillEngine(e.target); } catch (er) { toast(er.message); } } }); fillEngine(eng); head.append(eng); if (!E.length) loadEngines(); }
   if (tab === 'code') head.append(h('label', { class: 'row muted' }, h('input', { type: 'checkbox', id: 'plan', onchange: (e) => api('/api/session/mode', { kind: 'code', name, plan: e.target.checked }) }), 'Plan only'), h('button', { class: 'ghost', onclick: () => api('/api/folder', { kind: 'code', name }).then(r => toast('Folder: ' + r.path)) }, 'Open folder'));
@@ -86,7 +87,13 @@ function fillEngine(sel) {
   E.forEach(e => sel.append(h('option', { value: e.id, disabled: !e.installed }, 'Engine: ' + e.label + (e.installed ? '' : ' (not installed)'))));
   sel.value = keep; const ai = $('#ai'); if (ai) ai.style.display = keep === 'builtin' ? '' : 'none';
 }
-async function chooseAi() { const [acc, model] = $('#ai').value.split('|'); await api('/api/session/choose', { kind: kind(), name: cur[tab === 'code' ? 'code' : 'chats'], account: acc, model }); }
+async function chooseAi() {
+  const [acc, model] = $('#ai').value.split('|'), name = cur[tab === 'code' ? 'code' : 'chats'], eng = acc.startsWith('engine:') ? acc.slice(7) : 'builtin';
+  try {
+    if (kind() === 'chat') { await api('/api/session/engine', { kind: 'chat', name, engine: eng }); if (sess) sess.engine = eng; }
+    if (eng === 'builtin') await api('/api/session/choose', { kind: kind(), name, account: acc, model });
+  } catch (e) { toast(e.message); }
+}
 async function send() {
   const name = cur[tab === 'code' ? 'code' : 'chats']; const ta = $('#input'); const text = ta.value.trim(); if (!text || !name) return;
   ta.value = ''; ta.style.height = '46px';
@@ -113,8 +120,8 @@ function paint() {
   const st = $('#status'); if (st) st.replaceChildren(...(sess.running ? [h('div', { class: 'spin' }), sess.action || 'Working…'] : []));
   const b = $('#sendbtn'); if (b) { b.textContent = sess.running ? 'Stop' : 'Send'; b.onclick = sess.running ? stop : send; }
   const eg = $('#engine'); if (eg && document.activeElement !== eg) { if (!E.length || eg.options.length !== E.length + 1) fillEngine(eg); eg.value = sess.engine; }
-  const ai = $('#ai'); if (ai) ai.style.display = sess.engine && sess.engine !== 'builtin' ? 'none' : '';
-  if (ai && document.activeElement !== ai) ai.value = (sess.accountOverride || '') + '|' + (sess.modelOverride || '');
+  const ai = $('#ai'); const byEngine = sess.engine && sess.engine !== 'builtin'; if (ai) ai.style.display = byEngine && sess.kind === 'code' ? 'none' : '';
+  if (ai && document.activeElement !== ai) ai.value = byEngine ? 'engine:' + sess.engine + '|' : (sess.accountOverride || '') + '|' + (sess.modelOverride || '');
   const t = $('#title'); if (t) t.textContent = sess.kind === 'code' ? sess.name : sess.title;
   if (sess.approval) showApproval(sess.approval); else if ($('#modal').dataset.approval) { $('#modal').dataset.approval = ''; closeModal(); }
 }
@@ -127,23 +134,44 @@ async function poll() {
   const name = cur[tab === 'code' ? 'code' : 'chats']; if (!name || !['chats', 'code'].includes(tab)) return;
   try { const text = JSON.stringify(await (await fetch('/api/session?kind=' + kind() + '&name=' + encodeURIComponent(name))).json()); if (text !== sessJson) { sessJson = text; sess = JSON.parse(text); paint(); } } catch (e) { }
 }
-setInterval(poll, 700); setInterval(() => { if (S) api('/api/state').then(s => { S = s; if (['chats', 'code'].includes(tab)) renderSide(); }); }, 4000);
+setInterval(poll, 700); setInterval(() => { if (S) api('/api/state').then(s => { const had = S.accounts.length + S.readyEngines.length; S = s; if (['chats', 'code'].includes(tab)) { renderSide(); if (!had && S.accounts.length + S.readyEngines.length) renderMain(); } }).catch(() => {}); }, 4000);
 
 // ---- login ----
 function renderLogin() {
   const main = $('#main'); const kids = [h('h1', {}, 'Login'), h('div', { class: 'muted' }, 'Choose what you want to log in with. You can add more than one; the one with the dot is used when the app picks automatically.')];
   kids.push(h('h3', {}, 'Connected'));
-  if (!S.accounts.length) kids.push(h('div', { class: 'muted' }, 'Nothing connected yet.'));
-  S.accounts.forEach(a => kids.push(h('div', { class: 'card' }, h('div', { class: 'row' }, h('input', { type: 'radio', name: 'act', checked: S.activeId === a.id, onchange: () => api('/api/active', { id: a.id }).then(refresh) }), h('strong', {}, a.label), h('span', { class: 'muted' }, a.model), h('span', { style: 'flex:1' }), h('button', { class: 'link', onclick: () => { api('/api/accounts/delete', { id: a.id }).then(refresh); } }, 'Log out / remove')),
+  if (!S.accounts.length && !S.readyEngines.length) kids.push(h('div', { class: 'muted' }, 'Nothing connected yet.'));
+  S.readyEngines.forEach(e => kids.push(h('div', { class: 'card' }, h('div', { class: 'row' }, h('strong', {}, e.label), h('span', { class: 'good' }, 'Logged in ✓ · works in Chats and Code'), h('span', { style: 'flex:1' }), h('button', { class: 'primary', onclick: () => { tab = 'chats'; renderSide(); newChat(); } }, 'Start a chat')))));
+  S.accounts.filter(a => a.kind !== 'LOCAL_PHONE').forEach(a => kids.push(h('div', { class: 'card' }, h('div', { class: 'row' }, h('input', { type: 'radio', name: 'act', checked: S.activeId === a.id, onchange: () => api('/api/active', { id: a.id }).then(refresh) }), h('strong', {}, a.label), h('span', { class: 'muted' }, a.model), h('span', { style: 'flex:1' }), h('button', { class: 'link', onclick: () => { api('/api/accounts/delete', { id: a.id }).then(refresh); } }, 'Log out / remove')),
     a.problem && h('div', { class: 'row' }, h('span', { class: 'warn' }, '⚠ Skipped when automatic: ' + a.problem), h('button', { class: 'link', onclick: () => api('/api/accounts/retry', { id: a.id }).then(refresh) }, 'Try again')))));
-  kids.push(h('h3', {}, 'Code engines'), h('div', { class: 'muted' }, 'For Code projects you can let the real Claude Code or Gemini CLI do the work. These are the official tools; you log in with your own account and their own terms apply.'), h('div', { id: 'engines' }));
+  kids.push(h('h3', {}, 'Free AI on this computer'), h('div', { class: 'muted' }, 'One click downloads it. After that it is free, private and works without internet. It is simpler than Claude or GPT.'), h('div', { id: 'localai' }));
+  kids.push(h('h3', {}, 'Code engines'), h('div', { class: 'muted' }, 'The real Claude Code or Gemini CLI can do the work in Code projects and answer in Chats. These are the official tools; you log in with your own account and their own terms apply.'), h('div', { id: 'engines' }));
   kids.push(h('h3', {}, 'Log in or add a key'));
   kids.push(h('div', { class: 'card' + (loginProvider === 'router' ? ' open' : ''), onclick: () => { loginProvider = loginProvider === 'router' ? null : 'router'; renderLogin(); } }, h('strong', {}, 'Log in with Google, GitHub or e-mail'), h('span', { class: 'muted' }, 'One login for Claude, GPT, Gemini, DeepSeek and more (via OpenRouter). You pay per use from your own credit; some models are free.'),
     loginProvider === 'router' && h('div', { onclick: (e) => e.stopPropagation(), style: 'display:flex;flex-direction:column;gap:8px' }, h('span', { class: 'muted' }, 'A browser tab opens for the login. The app then gets its own key automatically. This is not your Claude or ChatGPT subscription — those do not allow other apps to use them.'),
       h('div', {}, h('button', { class: 'primary', onclick: async () => { try { const r = await api('/api/login/openrouter', {}); if (!r.opened) window.open(r.url, '_blank'); } catch (e) { toast(e.message); } await refresh(); watchLogin(); } }, S.loginBusy ? 'Open the login page again' : 'Log in with the browser')), S.loginStatus && h('span', { class: S.loginStatus.startsWith('Logged') ? 'good' : 'muted' }, S.loginStatus))));
   S.providers.forEach(p => kids.push(h('div', { class: 'card' + (loginProvider === p.id ? ' open' : ''), onclick: () => { loginProvider = loginProvider === p.id ? null : p.id; renderLogin(); } }, h('strong', {}, p.label), h('span', { class: 'muted' }, p.needsKey ? 'Your own API key' : 'Runs on a computer in your network — no key'),
     loginProvider === p.id && providerForm(p))));
-  main.replaceChildren(h('div', { class: 'page' }, kids)); paintEngines(); if (!E.length) loadEngines();
+  main.replaceChildren(h('div', { class: 'page' }, kids)); paintEngines(); if (!E.length) loadEngines(); paintLocal(); pollLocal();
+}
+let LM = null, localAll = false;
+async function installLocal(m) { try { await api('/api/local/install', { id: m.id }); } catch (e) { toast(e.message); } pollLocal(); }
+async function chatWith(account) { tab = 'chats'; const s = await api('/api/session/create', { kind: 'chat' }); await api('/api/session/choose', { kind: 'chat', name: s.name, account, model: '' }); await refresh(); openSession('chat', s.name); }
+async function pollLocal() {
+  let n; try { n = await api('/api/local'); } catch (e) { return; }
+  const had = LM ? LM.models.filter(m => m.installed && m.account).length : -1; if (JSON.stringify(n) !== JSON.stringify(LM)) { LM = n; paintLocal(); }
+  if (had >= 0 && n.models.filter(m => m.installed && m.account).length > had) { toast('The AI is ready ✓'); S = await api('/api/state'); renderSide(); }
+  clearTimeout(pollLocal.t); if (n.models.some(m => m.status)) pollLocal.t = setTimeout(pollLocal, 1000);
+}
+function paintLocal() {
+  const box = $('#localai'); if (!box || !LM) return;
+  if (!LM.supported) { box.replaceChildren(h('span', { class: 'muted' }, 'Not available for this kind of computer yet. Ollama (below) may work.')); return; }
+  const rows = LM.models.filter(m => localAll || m.best || m.installed || m.status || m.error);
+  box.replaceChildren(...rows.map(m => h('div', { class: 'card' }, h('div', { class: 'row' }, h('strong', {}, m.label), h('span', { class: 'muted' }, (m.sizeMb / 1000).toFixed(1) + ' GB · for ' + (m.category === 'Code' ? 'code' : 'chatting')), m.best && h('span', { class: 'good' }, '★ Best for this computer'), !m.fits && h('span', { class: 'warn' }, 'Too big for this computer')),
+    m.status ? h('div', { class: 'row' }, h('div', { class: 'spin' }), h('span', {}, m.status), h('button', { class: 'link', onclick: () => api('/api/local/cancel', { id: m.id }).then(pollLocal) }, 'Stop'))
+      : m.installed && m.account ? h('div', { class: 'row' }, h('span', { class: 'good' }, 'Ready ✓'), h('button', { class: 'primary', onclick: () => chatWith(m.account) }, 'Start a chat'), h('button', { class: 'link', onclick: async () => { if (!confirm('Delete ' + m.label + ' from this computer?')) return; await api('/api/local/delete', { id: m.id }); await refresh(); pollLocal(); } }, 'Delete'))
+      : h('div', { class: 'row' }, h('button', { class: m.best ? 'primary' : 'ghost', onclick: () => installLocal(m) }, m.installed ? 'Use this AI' : 'Download')),
+    m.error && h('span', { class: 'warn' }, m.error))), h('div', {}, h('button', { class: 'link', onclick: () => { localAll = !localAll; paintLocal(); } }, localAll ? 'Show less' : 'Show all models')));
 }
 let L = { state: 'none' };   // the login of a code engine that is going on now
 const installBusy = (e) => e.install && e.install !== 'done' && !String(e.install).startsWith('failed');
@@ -175,7 +203,7 @@ async function startLogin(e) {
 async function pollEngineLogin() {
   let n; try { n = await api('/api/engine/login'); } catch (e) { return; }
   if (JSON.stringify(n) === JSON.stringify(L)) return; L = n; paintEngines();
-  if (n.state !== 'waiting') { clearInterval(startLogin.t); if (n.state === 'ok') { toast('Logged in ✓'); loadEngines(); } }
+  if (n.state !== 'waiting') { clearInterval(startLogin.t); if (n.state === 'ok') { toast('Logged in ✓'); await loadEngines(); await refresh(); } }
 }
 function providerForm(p) {
   const key = h('input', { type: 'password', placeholder: 'Paste key here', style: 'width:100%' }); const url = h('input', { value: p.baseUrl, style: 'width:100%' }); const model = h('input', { value: p.model, style: 'width:100%' }); const msg = h('span', { class: 'muted' });
@@ -237,7 +265,7 @@ function renderSettings() {
   $('#main').replaceChildren(h('div', { class: 'page' }, h('h1', {}, 'More'),
     h('div', { class: 'card' }, h('div', { class: 'sw' }, h('span', {}, 'Let the AI edit files without asking (you can always look at the files afterwards)'), h('input', { type: 'checkbox', checked: S.autoEdit, onchange: (e) => api('/api/settings', { autoEdit: e.target.checked }).then(refresh) }))),
     h('div', { class: 'card' }, h('strong', {}, 'Your files'), h('span', { class: 'muted' }, 'Everything the AI makes is in this folder: ' + S.home), h('span', { class: 'muted' }, 'Chats: ' + S.home + '/chats · Projects: ' + S.home + '/projects')),
-    h('div', { class: 'card' }, h('strong', {}, 'AI on your own computer'), h('span', { class: 'muted' }, 'Install Ollama or LM Studio, start it, and add it in the Login tab (no key needed). The model then runs fully on your computer.')),
+    h('div', { class: 'card' }, h('strong', {}, 'AI on your own computer'), h('span', { class: 'muted' }, 'Download one with one click in the Login tab. Do you already use Ollama or LM Studio? You can add those there too.')),
     h('div', { class: 'card' }, h('strong', {}, 'Mobile AI Coder for desktop ' + S.version + ' · ' + S.os), h('span', { class: 'muted' }, 'Same AI core as the Android app. Your keys are stored in ~/.mobileaicoder/config.json, readable only by your user account.'), h('div', { class: 'row' }, S.update ? h('button', { class: 'primary', onclick: updateNow }, 'Update to ' + S.update.version) : h('button', { class: 'ghost', onclick: checkUpdate }, 'Check for updates'), h('button', { class: 'ghost', onclick: () => { if (confirm('Quit Mobile AI Coder?')) api('/api/quit', {}).then(() => document.body.textContent = 'Closed. You can close this window.'); } }, 'Quit the app')))));
 }
 

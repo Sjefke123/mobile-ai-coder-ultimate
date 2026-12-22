@@ -76,6 +76,7 @@ fun main(args: Array<String>) {
     println("Mobile AI Coder ${Version.current} is running. Your files are in ${state.homeDir}")
     println("If no window opened, open this link: ${server.url}")
     Thread { while (true) { Updates.check(state); Thread.sleep(6 * 3600_000L) } }.apply { isDaemon = true; start() }
+    Thread { state.engines() }.apply { isDaemon = true; start() }   // so Chats knows at once that Claude Code is logged in
     val window = if (!noBrowser) Launcher.openApp(server.url, ownWindow = "--own-window" in args) else null
     while (true) {
         if (window != null) window.waitFor(15, java.util.concurrent.TimeUnit.SECONDS) else Thread.sleep(15_000)

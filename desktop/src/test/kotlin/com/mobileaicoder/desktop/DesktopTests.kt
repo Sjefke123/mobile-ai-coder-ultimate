@@ -285,4 +285,52 @@ echo 2.1.0
         val w = WindowParts(tmp.newFolder("w"), m.url("/m").toString(), "${"0".repeat(64)}  javafx-base-21.0.5-$c.jar")
         assertTrue(runCatching { w.fetch() }.exceptionOrNull()!!.message!!.contains("damaged")); assertFalse(w.ready()); m.shutdown()
     }
+
+    @Test fun aClaudeLoginIsEnoughForChatsAndCode() {
+        org.junit.Assume.assumeFalse(Os.windows)
+        val st = engineState(fakeTool("claude", okClaude))
+        val c = st.create("chat", null); st.send(c, "hello"); waitDone(c)                              // no account, nothing chosen
+        assertEquals("claude", c.engine); assertEquals("Building it.", c.lines.first { it.kind == "ai" }.text); assertTrue(c.lines.none { it.kind == "error" || it.kind == "summary" })
+        val a = java.io.File(c.dir, "args.log").readText(); assertTrue(a, a.contains("--tools WebSearch") && !a.contains("acceptEdits"))   // a chat may not change files
+        val p = st.create("code", "p1"); st.send(p, "make"); waitDone(p); assertEquals("claude", p.engine); assertTrue(p.lines.any { it.kind == "summary" })
+    }
+    @Test fun anotherLoginStaysTheDefaultWhenThereIsOne() {
+        call("POST", "/api/accounts", obj("kind" to "OPENAI", "key" to "sk-test-1234567890"))
+        val c = state.create("chat", null); state.send(c, "hi"); waitDone(c); assertEquals("builtin", c.engine); assertTrue(c.lines.last().text.contains("fake AI"))
+    }
+
+    private fun gguf(n: Int = 5000) = okio.Buffer().write("GGUF".toByteArray()).write(ByteArray(n))
+    @Test fun aLocalModelIsDownloadedStartedAndAnswersAndDamagedProgramsAreRefused() {
+        org.junit.Assume.assumeTrue(!Os.windows && !Os.mac && System.getProperty("os.arch") == "amd64")
+        // a stand-in for the official program: it reports healthy and answers with the key check of the real one
+        val pack = tmp.newFolder("pack"); val inner = java.io.File(pack, "llama-x").also { it.mkdirs() }
+        java.io.File(inner, "llama-server").also { it.writeText("""#!/usr/bin/env python3
+import sys, os, json, http.server
+if "none" not in sys.argv: sys.exit(3)
+class H(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def out(self, c, o): b = json.dumps(o).encode(); self.send_response(c); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+    def do_GET(self): self.out(200, {})
+    def do_POST(self):
+        self.rfile.read(int(self.headers["Content-Length"])); ok = self.headers.get("Authorization") == "Bearer " + os.environ["LLAMA_API_KEY"]
+        self.out(200 if ok else 401, {"choices": [{"message": {"role": "assistant", "content": "local hello"}}]})
+http.server.HTTPServer(("127.0.0.1", int(sys.argv[sys.argv.index("--port") + 1])), H).serve_forever()
+"""); it.setExecutable(true) }
+        val tgz = java.io.File(tmp.root, "p.tgz"); ProcessBuilder("tar", "-czf", tgz.path, "-C", pack.path, "llama-x").start().waitFor()
+        val sha = java.security.MessageDigest.getInstance("SHA-256").digest(tgz.readBytes()).joinToString("") { "%02x".format(it) }
+        val m = okhttp3.mockwebserver.MockWebServer(); m.dispatcher = object : okhttp3.mockwebserver.Dispatcher() { override fun dispatch(request: okhttp3.mockwebserver.RecordedRequest): okhttp3.mockwebserver.MockResponse {
+            val r = okhttp3.mockwebserver.MockResponse(); val p = request.path!!
+            return when { p.startsWith("/gh/") -> r.setBody(okio.Buffer().write(tgz.readBytes())); p.startsWith("/hf/api/") -> r.setBody("{}"); else -> r.setBody(gguf()) } } }; m.start()
+        fun make(sum: String): DState { lateinit var st: DState; val l = LocalAi(tmp.newFolder(), m.url("/hf").toString(), m.url("/gh").toString(), "$sum  b1/llama-b1-bin-ubuntu-vulkan-x64.tar.gz") { st.localInstalled(it) }
+            st = DState(tmp.newFolder(), tmp.newFolder(), engineDirs = emptyList(), localAi = l); return st }
+        val bad = make("0".repeat(64)); bad.local.install("q05"); until("no error") { bad.local.rows().any { it.error?.contains("damaged") == true } }; assertTrue(bad.cfg().accounts.isEmpty())
+        val st = make(sha); st.local.install("q05"); until("not installed: " + st.local.rows().mapNotNull { it.error }) { st.cfg().accounts.size == 1 }
+        val s = st.create("chat", null); st.send(s, "hi"); waitDone(s)
+        assertEquals(s.lines.toString(), "local hello", s.lines.last().text)      // the graphics card try failed (exit 3), the processor took over
+        st.local.remove("q05"); assertFalse(st.local.installed(st.local.spec("q05"))); st.close(); m.shutdown()
+    }
+
+    @Test fun theSuggestedModelStaysQuickOnANormalComputer() {
+        assertEquals("c15", state.local.recommended("Chat", 8_300_000_000).id); assertEquals("c3", state.local.recommended("Chat", 16_600_000_000).id); assertEquals("c7", state.local.recommended("Chat", 33_000_000_000).id)
+    }
 }

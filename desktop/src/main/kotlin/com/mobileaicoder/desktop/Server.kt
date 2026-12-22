@@ -85,7 +85,7 @@ class DServer(private val state: DState, val token: String = newToken(), port: I
                 putJsonArray("projects") { state.listProjects().forEach { add(it) } }
                 putJsonArray("providers") { ProviderKind.entries.filter { it != ProviderKind.LOCAL_PHONE }.forEach { k -> addJsonObject {
                     put("id", k.name); put("label", k.label); put("needsKey", k.needsKey); put("baseUrl", k.defaultBaseUrl); put("model", k.defaultModel); put("keyUrl", k.keyUrl); put("info", k.info) } } }
-                state.updateInfo?.let { (v, n) -> putJsonObject("update") { put("version", v); put("notes", n); put("page", Updates.PAGE) } }; put("version", Version.current); put("loginBusy", loginBusy); put("loginStatus", loginStatus)
+                state.updateInfo?.let { (v, n) -> putJsonObject("update") { put("version", v); put("notes", n); put("page", Updates.PAGE) } }; put("version", Version.current); put("loginBusy", loginBusy); putJsonArray("readyEngines") { state.readyEngines.orEmpty().forEach { id -> addJsonObject { put("id", id); put("label", Engines.byId(id)!!.label) } } }; put("loginStatus", loginStatus)
             })
             "POST /api/accounts" -> {
                 val b = body(ex); val kind = ProviderKind.valueOf(b.str("kind") ?: error("provider missing"))
@@ -140,6 +140,11 @@ class DServer(private val state: DState, val token: String = newToken(), port: I
             "POST /api/media/stop" -> { state.media.stop(body(ex).str("id").orEmpty()); json(ex, buildJsonObject { put("ok", true) }) }
             "POST /api/media/folder" -> { state.media.dir.mkdirs(); Launcher.openFolder(state.media.dir); json(ex, buildJsonObject { put("path", state.media.dir.path) }) }
             "GET /api/media/file" -> { val f = state.media.file(q["name"].orEmpty()); send(ex, 200, state.media.type(f.name)!!, f.readBytes(), if (q["download"] == "1") mapOf("Content-Disposition" to "attachment; filename=\"${f.name}\"") else emptyMap()) }
+            "GET /api/local" -> json(ex, buildJsonObject { put("supported", state.local.supported); put("ramGb", Math.round(state.local.ram / 1e9)); putJsonArray("models") { state.local.rows().forEach { r -> addJsonObject {
+                put("id", r.spec.id); put("label", r.spec.label); put("sizeMb", r.spec.sizeMb); put("category", r.spec.category); put("installed", r.installed); put("status", r.status); put("error", r.error); put("fits", r.fits); put("best", r.best); put("account", state.cfg().accounts.firstOrNull { it.kind == ProviderKind.LOCAL_PHONE && it.model == r.spec.id }?.id) } } } })
+            "POST /api/local/install" -> { state.local.install(body(ex).str("id").orEmpty()); json(ex, buildJsonObject { put("ok", true) }) }
+            "POST /api/local/cancel" -> { state.local.cancel(body(ex).str("id").orEmpty()); json(ex, buildJsonObject { put("ok", true) }) }
+            "POST /api/local/delete" -> { val id = body(ex).str("id").orEmpty(); state.local.remove(id); state.removeWhere { it.kind == ProviderKind.LOCAL_PHONE && it.model == id }; json(ex, buildJsonObject { put("ok", true) }) }
             "GET /api/engines" -> json(ex, buildJsonArray { state.engines().forEach { i -> addJsonObject { put("id", i.engine.id); put("label", i.engine.label); put("installed", i.path != null); put("version", i.version); put("loggedIn", state.engineReady(i))
                 put("site", i.engine.site); put("install", state.installLog[i.engine.id]); put("npm", "npm install -g ${i.engine.npmPackage}"); put("ownLogin", i.engine.loginArgs.isNotEmpty()) } } })
             "POST /api/engine/install" -> { state.installEngine(body(ex).str("id").orEmpty()); json(ex, buildJsonObject { put("ok", true) }) }

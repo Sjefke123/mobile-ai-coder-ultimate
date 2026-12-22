@@ -52,15 +52,16 @@ object Engines {
     }
 
     /** Arguments for one question. Claude gets its answer as a stream of JSON lines so the app can show each step. */
-    fun runArgs(e: Engine, autoEdit: Boolean, plan: Boolean, continueChat: Boolean): List<String> = when (e.id) {
+    fun runArgs(e: Engine, autoEdit: Boolean, plan: Boolean, continueChat: Boolean, chat: Boolean = false): List<String> = when (e.id) {
         "claude" -> buildList {
-            addAll(listOf("-p", "--output-format", "stream-json", "--verbose", "--permission-mode", if (plan || !autoEdit) "plan" else "acceptEdits"))
+            addAll(listOf("-p", "--output-format", "stream-json", "--verbose", "--permission-mode", if (chat) "default" else if (plan || !autoEdit) "plan" else "acceptEdits"))
             if (continueChat) add("--continue")
+            if (chat) addAll(listOf("--tools", "WebSearch", "--allowedTools", "WebSearch", "--strict-mcp-config"))   // a plain chat: it may look things up, but not touch files or run commands
         }
         else -> buildList {   // gemini: the question comes in through stdin, this fixed text is added after it. The folder is the user's own project, made by this app.
-            addAll(listOf("--skip-trust", "--approval-mode", if (plan || !autoEdit) "plan" else "auto_edit"))
+            addAll(listOf("--skip-trust", "--approval-mode", if (chat || plan || !autoEdit) "plan" else "auto_edit"))
             if (continueChat) addAll(listOf("--resume", "latest"))
-            addAll(listOf("-p", "Do what is asked above. Work in the current folder."))
+            addAll(listOf("-p", if (chat) "Answer the message above." else "Do what is asked above. Work in the current folder."))
         }
     }
 
