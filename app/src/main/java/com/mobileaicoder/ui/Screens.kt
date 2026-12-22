@@ -36,7 +36,7 @@ import com.mobileaicoder.providers.ProviderKind
 import com.mobileaicoder.providers.TeamMode
 import com.mobileaicoder.providers.info
 
-private enum class Tab(val label: String) { CHATS("Chats"), CODE("Code"), WEB("Web"), MORE("More") }
+private enum class Tab(val label: String) { CHATS("Chats"), CODE("Code"), LOGIN("Login"), MORE("More") }
 
 @Composable
 fun AppRoot(s: AppState) {
@@ -52,7 +52,7 @@ fun AppRoot(s: AppState) {
                 Tab.entries.forEach { t ->
                     NavigationBarItem(
                         selected = tab == t, onClick = { tab = t },
-                        icon = { Icon(when (t) { Tab.CHATS -> Icons.Default.AutoAwesome; Tab.CODE -> Icons.Default.Code; Tab.WEB -> Icons.Default.Language; Tab.MORE -> Icons.Default.MoreHoriz }, t.label) },
+                        icon = { Icon(when (t) { Tab.CHATS -> Icons.Default.AutoAwesome; Tab.CODE -> Icons.Default.Code; Tab.LOGIN -> Icons.Default.Key; Tab.MORE -> Icons.Default.MoreHoriz }, t.label) },
                         label = { Text(t.label, fontSize = 11.sp) },
                         colors = NavigationBarItemDefaults.colors(indicatorColor = MaterialTheme.colorScheme.secondaryContainer, selectedIconColor = MaterialTheme.colorScheme.primary, selectedTextColor = MaterialTheme.colorScheme.primary),
                     )
@@ -64,7 +64,7 @@ fun AppRoot(s: AppState) {
             when (tab) {
                 Tab.CHATS -> AgentScreen(s, Session.Kind.CHAT)
                 Tab.CODE -> CodeScreen(s)
-                Tab.WEB -> WebScreen(s) { tab = Tab.CHATS }
+                Tab.LOGIN -> LoginScreen(s)
                 Tab.MORE -> MoreScreen(s) { tab = Tab.CODE }
             }
         }

@@ -25,7 +25,7 @@ private data class MoreItem(val id: String, val title: String, val hint: String)
 fun MoreScreen(s: AppState, goCode: () -> Unit) {
     var page by remember { mutableStateOf<String?>(null) }
     val groups = listOf(
-        "AI" to listOf(MoreItem("accounts", "Accounts", "Add keys, switch AI"), MoreItem("roles", "Which AI for what", "Code, chat, pictures, voice, team"), MoreItem("local", "Local AI", "Models on this phone, speed, memory, GPU"),
+        "AI" to listOf(MoreItem("accounts", "Accounts (advanced)", "Custom servers, fine settings"), MoreItem("roles", "Which AI for what", "Code, chat, pictures, voice, team"), MoreItem("local", "Local AI", "Models on this phone, speed, memory, GPU"),
             MoreItem("personas", "Personas", "30+ roles and your own"), MoreItem("routing", "Routing", "Automatic model choice and fallback")),
         "Create" to listOf(MoreItem("images", "Pictures", "Make images with AI"), MoreItem("skills", "Skills", "Reusable instructions")),
         "Developer" to listOf(MoreItem("projects", "Projects", "Create, import, export, share"), MoreItem("git", "Git", "Commit, pull, push"), MoreItem("terminal", "Terminal", "Phone shell"),

@@ -1,6 +1,8 @@
 package com.mobileaicoder.ui
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
@@ -73,4 +75,47 @@ private fun KeyPanel(s: AppState, kind: ProviderKind) {
     OutlinedTextField(key, { key = it }, label = { Text("Paste key here") }, singleLine = true, modifier = Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(autoCorrectEnabled = false))
     Button(onClick = { busy = true; msg = "Checking…"; s.quickConnect(kind, key) { m, _ -> msg = m; busy = false } }, enabled = key.length > 10 && !busy, modifier = Modifier.fillMaxWidth()) { Text("Connect") }
     if (msg.isNotBlank()) Text(msg, fontSize = 13.sp, color = if (msg.startsWith("Connected")) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
+}
+
+
+/** The accounts that are connected, with test / make default / remove. */
+@Composable
+private fun ConnectedAccounts(s: AppState) {
+    val results = remember { mutableStateMapOf<String, String>() }
+    if (s.accounts.isEmpty()) { Text("Nothing connected yet. Pick a way to log in below.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant); return }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        s.accounts.forEach { a ->
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                Column(Modifier.padding(12.dp)) {
+                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        RadioButton(selected = s.activeAccountId == a.id, onClick = { s.activate(a.id) })
+                        Column(Modifier.weight(1f)) {
+                            Text(a.label, style = MaterialTheme.typography.titleMedium)
+                            Text("${a.kind.label} · ${a.model}" + if (s.activeAccountId == a.id) " · in use" else "", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        IconButton(onClick = { s.removeAccount(a.id) }) { Icon(Icons.Default.Delete, "Log out / remove") }
+                    }
+                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        TextButton(onClick = { results[a.id] = "Testing…"; s.testAccount(a) { results[a.id] = it } }) { Text("Test") }
+                        Text(results[a.id].orEmpty(), fontSize = 12.sp, modifier = Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** The Login tab: everything about logging in and keys, nothing else. */
+@Composable
+fun LoginScreen(s: AppState) {
+    Column(Modifier.fillMaxSize().verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("Login", style = MaterialTheme.typography.headlineSmall)
+        Text("Connected", style = MaterialTheme.typography.titleMedium)
+        ConnectedAccounts(s)
+        HorizontalDivider()
+        Text("Log in or add a key", style = MaterialTheme.typography.titleMedium)
+        Text("Tap one. You can add more than one; the one with the dot is used.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        LoginChooser(s)
+        Text("Keys are stored encrypted on this phone. Custom servers and fine settings: More → Accounts (advanced).", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
 }
