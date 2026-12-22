@@ -1,7 +1,7 @@
 {
-  "versionCode": 17,
-  "versionName": "0.9.6",
-  "apkUrl": "https://github.com/Sjefke123/mobile-ai-coder-ultimate/raw/main/releases/mobile-ai-coder-v0.9.6.apk",
-  "sha256": "da743e348873762b0d9357eb147629439ac6d607e6acc23654505c856491ca6c",
-  "notes": "Login is easy to find from Chats; team only when two AIs are connected."
+  "versionCode": 18,
+  "versionName": "0.9.7",
+  "apkUrl": "https://github.com/Sjefke123/mobile-ai-coder-ultimate/raw/main/releases/mobile-ai-coder-v0.9.7.apk",
+  "sha256": "f159ae37e864bf2ba2c15319fdcd9628ce5c69599e4c2e57d288382a5ce82b8b",
+  "notes": "The AI builds files itself, one tap to open the website, and automatic fallback to the AI on your phone."
 }
