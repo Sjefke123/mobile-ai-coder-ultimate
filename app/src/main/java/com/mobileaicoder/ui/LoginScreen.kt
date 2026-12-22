@@ -95,6 +95,14 @@ private fun ConnectedAccounts(s: AppState) {
                         }
                         IconButton(onClick = { s.removeAccount(a.id) }) { Icon(Icons.Default.Delete, "Log out / remove") }
                     }
+                    s.accountProblem(a)?.let { why ->
+                        val ctx = LocalContext.current
+                        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                            Text("⚠ Skipped in Auto: $why", fontSize = 12.sp, color = MaterialTheme.colorScheme.error, modifier = Modifier.weight(1f))
+                            if (a.kind == ProviderKind.OPENROUTER && why == "no credit") TextButton(onClick = { openInBrowser(ctx, "https://openrouter.ai/credits") }) { Text("Add credit") }
+                            TextButton(onClick = { s.retryAccount(a) }) { Text("Try again") }
+                        }
+                    }
                     Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                         TextButton(onClick = { results[a.id] = "Testing…"; s.testAccount(a) { results[a.id] = it } }) { Text("Test") }
                         Text(results[a.id].orEmpty(), fontSize = 12.sp, modifier = Modifier.weight(1f))

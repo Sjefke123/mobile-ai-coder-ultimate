@@ -436,3 +436,24 @@ class AutoFallbackTests {
         assertThrows(ProviderException::class.java) { runBlocking { TeamChat.run(TeamMode.CHECK, allDown, "", listOf(Msg.User("hi")), "hi") } }
     }
 }
+
+
+class AutoPickTests {
+    private fun acc(id: String, model: String = "m") = Account(id, id, ProviderKind.OPENAI, "u", model, "k", Tier.STRONG)
+    @Test fun brokenAiIsTriedLastNotDropped() {
+        val order = listOf(acc("paid"), acc("free"), acc("local"))
+        assertEquals(listOf("free", "local", "paid"), Router.prioritize(order) { it.id == "paid" }.map { it.id })
+        assertEquals(listOf("paid", "free", "local"), Router.prioritize(order) { false }.map { it.id })
+        assertEquals(order.map { it.id }.toSet(), Router.prioritize(order) { true }.map { it.id }.toSet())     // nothing is lost when everything looks broken
+    }
+
+    @Test fun failuresAreReportedSoTheAppCanRememberThem() = runBlocking<Unit> {
+        val failed = mutableListOf<String>()
+        val p = FallbackProvider(listOf(acc("a"), acc("b")), onFail = { a, e -> failed += "${a.id}:${e.httpStatus}" }, make = { a ->
+            object : AiProvider { override suspend fun chat(system: String, history: List<Msg>, tools: List<ToolDef>) = if (a.id == "a") throw ProviderException("no credit", 402) else AiReply("ok", emptyList()) } })
+        assertEquals("ok", p.chat("", emptyList(), emptyList()).text); assertEquals(listOf("a:402"), failed)
+        val seen = mutableListOf<Int?>()
+        val rp = ReportingProvider(object : AiProvider { override suspend fun chat(system: String, history: List<Msg>, tools: List<ToolDef>): AiReply = throw ProviderException("x", 401) }) { seen += it.httpStatus }
+        assertThrows(ProviderException::class.java) { runBlocking { rp.chat("", emptyList(), emptyList()) } }; assertEquals(listOf(401), seen)
+    }
+}

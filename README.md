@@ -5,8 +5,10 @@
 An Android app that runs a tool-using AI coding agent directly on your phone — no computer needed.
 Kotlin + Jetpack Compose, warm Claude-style design (terracotta accent, light and dark).
 
-**Download (Android):** [mobile-ai-coder-v0.9.8.apk](https://github.com/Sjefke123/mobile-ai-coder-ultimate/raw/main/releases/mobile-ai-coder-v0.9.8.apk) — open it on your phone and allow "install unknown apps". (Debug-signed build.)
+**Download (Android):** [mobile-ai-coder-v0.9.9.apk](https://github.com/Sjefke123/mobile-ai-coder-ultimate/raw/main/releases/mobile-ai-coder-v0.9.9.apk) — open it on your phone and allow "install unknown apps". (Debug-signed build.)
 
+> **v0.9.9:** Automatic mode remembers an AI that has no credit / a refused key and skips it for a while (it is still tried last), the Login tab shows “Skipped in Auto: no credit” with Add credit / Try again; an AI you pick yourself in the chat stays — the app only switches by itself on Automatic; failed team members show one short line instead of an error box; the chat scrolls to the latest message when the keyboard opens.
+>
 > **v0.9.8:** calmer chat screen — one header row (title, new chat, Options), one AI chip, at most one hint line; AI choice and all options (persona, team, plan-only, auto-edit, undo, read aloud, activity log) are in two bottom sheets with big tappable rows instead of stacked chips and drop-down menus that lay over the chat.
 >
 > **v0.9.7:** in Code the AI now builds the files itself instead of pasting code (it is sent back once if it pastes code), ends with one card: **Open website** (served from a tiny server on the phone, opens in your browser), **Open folder** (Documents/MobileAICoder/<project>) and Share ZIP; long answers fold with “Show more”. If the AI you use fails (no credit, bad key, no internet) the app moves on by itself: a free OpenRouter model, then the on-phone model (started automatically). Team does the same.

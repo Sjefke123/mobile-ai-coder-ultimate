@@ -243,7 +243,7 @@ private fun CodeScreen(s: AppState, goLogin: () -> Unit) {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun AgentScreen(s: AppState, kind: Session.Kind, goLogin: () -> Unit) {
     if (s.accounts.isEmpty()) { SetupCard(s); return }
@@ -258,6 +258,8 @@ private fun AgentScreen(s: AppState, kind: Session.Kind, goLogin: () -> Unit) {
     val list = rememberLazyListState()
     val lineCount = sess?.lines?.size ?: 0
     LaunchedEffect(lineCount, sess?.key) { if (lineCount > 0) list.animateScrollToItem(lineCount - 1) }
+    val imeVisible = WindowInsets.isImeVisible
+    LaunchedEffect(imeVisible) { if (lineCount > 0) list.scrollToItem(lineCount - 1) }   // keep the latest message in view when the keyboard opens
     val mic = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         if (r.resultCode == Activity.RESULT_OK) r.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let { input = (input + " " + it).trim() }
     }

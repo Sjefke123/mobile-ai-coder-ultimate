@@ -108,7 +108,7 @@ class AppState(private val app: Application) {
     fun teamChecker(): String? = teamMembers().firstOrNull()?.second
     /** Who is in the team right now, with a label for each. */
     fun teamMembers(): List<Pair<Account, String>> =
-        if (teamAuto) TeamChat.autoPick(accounts.toList()) else team.mapNotNull { id -> accounts.firstOrNull { it.id == id } }.map { it to it.label }
+        if (teamAuto) TeamChat.autoPick(Router.prioritize(accounts.toList()) { isUnavailable(it) }.filter { !isUnavailable(it) }.ifEmpty { accounts.toList() }) else team.mapNotNull { id -> accounts.firstOrNull { it.id == id } }.map { it to it.label }
     /** Team needs two different AIs; with just one there is nothing to cooperate. */
     fun teamPossible(): Boolean = teamMembers().map { it.first.id }.distinct().size >= 2
     fun cycleTeamMode() {
@@ -130,6 +130,18 @@ class AppState(private val app: Application) {
     var loginHintDismissed by mutableStateOf(false)
     fun dismissLoginHint() { loginHintDismissed = true; store.put("loginhint", "1") }
     fun hasCloudAccount() = accounts.any { it.kind != ProviderKind.LOCAL_PHONE }
+    // an AI (account + model) that just failed with "no credit" / "key refused" is skipped in Auto mode for a while
+    private val unavailable = HashMap<String, Pair<Long, String>>()
+    var unavailableTick by mutableIntStateOf(0)
+    private fun akey(a: Account) = a.id.removeSuffix("-free") + "|" + a.model
+    fun isUnavailable(a: Account): Boolean = unavailable[akey(a)]?.let { it.first > System.currentTimeMillis() } ?: false
+    fun markUnavailable(a: Account, e: ProviderException) {
+        val (mins, why) = when (e.httpStatus) { 402 -> 30L to "no credit"; 401, 403 -> 60L to "key refused"; else -> return }
+        unavailable[akey(a)] = (System.currentTimeMillis() + mins * 60_000) to why; unavailableTick++
+    }
+    /** Why this AI is skipped right now ("no credit" / "key refused"), or null. */
+    fun accountProblem(a: Account): String? { unavailableTick; return unavailable.entries.firstOrNull { it.key.startsWith(a.id + "|") && it.value.first > System.currentTimeMillis() }?.value?.second }
+    fun retryAccount(a: Account) { unavailable.keys.removeAll { it.startsWith(a.id + "|") }; unavailableTick++ }
     var notice by mutableStateOf<String?>(null)
     var fsVersion by mutableStateOf(0)
 
@@ -761,14 +773,16 @@ class AppState(private val app: Application) {
         val order0 = Router.order(accounts.toList(), s.accountOverride?.takeIf { id -> accounts.any { it.id == id } } ?: roleAccount[role] ?: activeAccountId, text, s.mode, routing)
         val order1 = order0.mapIndexed { i, a -> if (i == 0 && a.kind == ProviderKind.OPENROUTER && s.modelOverride != null && a.id == s.accountOverride) a.copy(model = s.modelOverride!!) else a }
         // if a paid OpenRouter model cannot be used (no credit, bad key), try a free model of the same login before anything else
-        val order = order1.flatMap { a -> if (a.kind == ProviderKind.OPENROUTER && !a.model.endsWith(":free")) listOf(a, a.copy(id = a.id + "-free", label = a.label + " (free model)", model = OPENROUTER_FREE)) else listOf(a) }
+        val explicit = s.accountOverride != null     // the user picked an AI: it stays, the app never switches behind their back
+        val chain = order1.flatMap { a -> if (a.kind == ProviderKind.OPENROUTER && !a.model.endsWith(":free")) listOf(a, a.copy(id = a.id + "-free", label = a.label + " (free model)", model = OPENROUTER_FREE)) else listOf(a) }
+        val order = if (explicit) chain.take(1) else Router.prioritize(chain) { isUnavailable(it) }
         val ws = Workspace(s.dir)
         s.lines += ChatLine(ChatLine.Kind.USER, text); s.running = true; s.changed.clear(); s.action = "Thinking…"; s.log("You: ${text.take(80)}"); refreshBackground()
         val mark = s.history.size
         val shown = linkedSetOf<String>()
         s.job = scope.launch {
             try {
-                val provider = FallbackProvider(order, { s.lines += ChatLine(ChatLine.Kind.TOOL, "↪ $it"); s.log(it) }, prepare = { a ->
+                val provider = FallbackProvider(order, { s.lines += ChatLine(ChatLine.Kind.TOOL, "↪ $it"); s.log(it) }, onFail = { a, e -> markUnavailable(a, e) }, prepare = { a ->
                     if (a.kind == ProviderKind.LOCAL_PHONE) ensureLocalRunning(s)?.let { throw ProviderException(it) }   // an on-phone fallback starts the model by itself
                 })
                 if (order.first().kind == ProviderKind.LOCAL_PHONE) ensureLocalRunning(s)?.let { s.lines += ChatLine(ChatLine.Kind.ERROR, it); return@launch }
@@ -780,7 +794,7 @@ class AppState(private val app: Application) {
                 if (!code && teamMode != TeamMode.OFF && teamPossible()) {
                     val persona = Personas.find(s.persona, customPersonas.toList())?.prompt.orEmpty()
                     s.history += Msg.User(text)
-                    val finalText = TeamChat.run(teamMode, members.map { (a, label) -> label to (if (a.kind == ProviderKind.LOCAL_PHONE) PreparedProvider(a.toProvider()) { ensureLocalRunning(s)?.let { m -> throw ProviderException(m) } } else a.toProvider()) }, "You are a friendly, concise assistant. Reply in the user's language. $persona", s.history.toList(), text,
+                    val finalText = TeamChat.run(teamMode, members.map { (a, label) -> label to (if (a.kind == ProviderKind.LOCAL_PHONE) PreparedProvider(a.toProvider()) { ensureLocalRunning(s)?.let { m -> throw ProviderException(m) } } else ReportingProvider(a.toProvider()) { e -> markUnavailable(a, e) }) }, "You are a friendly, concise assistant. Reply in the user's language. $persona", s.history.toList(), text,
                         onStep = { st -> s.action = st; s.log(st); refreshBackground() },
                         onShow = { sh -> s.lines += when (sh.kind) {
                             ShowKind.ANSWER -> ChatLine(ChatLine.Kind.AI, sh.text)
@@ -788,7 +802,7 @@ class AppState(private val app: Application) {
                             ShowKind.FINAL -> ChatLine(ChatLine.Kind.AI, sh.text)
                             ShowKind.CHECK_OK -> ChatLine(ChatLine.Kind.TOOL, "✓ Checked by ${sh.who}")
                             ShowKind.CHECK_NOTE -> ChatLine(ChatLine.Kind.TOOL, "⚠ ${sh.who} suggests:\n${sh.text}")
-                            ShowKind.ALT -> ChatLine(ChatLine.Kind.AI, "【${sh.who}】\n${sh.text}") } })
+                            ShowKind.ALT -> if (sh.text.startsWith("Failed")) ChatLine(ChatLine.Kind.TOOL, "↪ ${sh.who} could not answer (${sh.text.removePrefix("Failed: ").take(80)})") else ChatLine(ChatLine.Kind.AI, "【${sh.who}】\n${sh.text}") } })
                     s.history += Msg.Assistant(finalText, emptyList())
                     if (speakAnswers) speak(finalText)
                     return@launch
@@ -816,7 +830,7 @@ class AppState(private val app: Application) {
                 if (code && s.changed.isNotEmpty()) addSummary(s, ws)
                 if (code && autoSave && s.changed.isNotEmpty()) autoExport(s, ws)
             } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { s.lines += ChatLine(ChatLine.Kind.ERROR, (if (e is ProviderException) "No AI could answer: " else "Something went wrong: ") + (e.message?.take(240) ?: e.javaClass.simpleName) + if (e is ProviderException && !localInstalled) "\nTip: install the AI on this phone (More → Setup & components) so there is always a fallback that needs no credit or internet." else ""); s.log("Error: ${e.message?.take(80)}"); logProblem("Chat error", e.stackTraceToString().take(1500)) }
+            catch (e: Exception) { s.lines += ChatLine(ChatLine.Kind.ERROR, (if (e is ProviderException) "No AI could answer: " else "Something went wrong: ") + (e.message?.take(240) ?: e.javaClass.simpleName) + (if (e is ProviderException && s.accountOverride != null) "\nYou chose this AI yourself, so the app did not switch. Choose \"Automatic\" in the AI menu to let it pick another one." else "") + (if (e is ProviderException && !localInstalled) "\nTip: install the AI on this phone (More → Setup & components) so there is always a fallback that needs no credit or internet." else "")); s.log("Error: ${e.message?.take(80)}"); logProblem("Chat error", e.stackTraceToString().take(1500)) }
             finally {
                 // never leave a dangling tool_use in the history that the API would reject next turn
                 if (s.history.lastOrNull() is Msg.Assistant && (s.history.last() as Msg.Assistant).toolCalls.isNotEmpty()) while (s.history.size > mark) s.history.removeAt(s.history.size - 1)
