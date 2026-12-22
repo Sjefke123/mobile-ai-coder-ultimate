@@ -1,7 +1,7 @@
 {
-  "versionCode": 11,
-  "versionName": "0.9.0",
-  "apkUrl": "https://github.com/Sjefke123/mobile-ai-coder-ultimate/raw/main/releases/mobile-ai-coder-v0.9.0.apk",
-  "sha256": "e9d55c39a53cea451e32261c6e28aa6125c2a2c23671c6bd662a7a3ad4092d61",
-  "notes": "Picture AI on your phone, team sets itself up, chat websites in your real browser."
+  "versionCode": 12,
+  "versionName": "0.9.1",
+  "apkUrl": "https://github.com/Sjefke123/mobile-ai-coder-ultimate/raw/main/releases/mobile-ai-coder-v0.9.1.apk",
+  "sha256": "3b935ac40c5b7512b6e28ab8781d083933f6116825a5d1c74218ecb2401efc36",
+  "notes": "Setup & components: one tap installs what is missing. APK size guard."
 }
