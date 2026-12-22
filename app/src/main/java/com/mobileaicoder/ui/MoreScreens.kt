@@ -208,3 +208,34 @@ fun PersonasScreen(s: AppState) {
         }
     }
 }
+
+
+@Composable
+fun SetupScreen(s: AppState) {
+    val items = s.setupItems()
+    val chosen = items.filter { s.isSetupSelected(it) }
+    val totalMb = chosen.sumOf { it.sizeMb }
+    Column(Modifier.padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("Setup & components", style = MaterialTheme.typography.titleMedium)
+        Text("The app itself stays small. The big AI files are downloaded here, once. Tick what you want and tap Install: it finds what is missing and sets everything up. You can leave the app while it downloads.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (!s.localSupported) Text("This phone can't run on-device AI (needs 64-bit ARM). Use a cloud AI instead.", color = MaterialTheme.colorScheme.error)
+        items.forEach { i ->
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                Row(Modifier.padding(start = 8.dp, end = 12.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(s.isSetupSelected(i) || i.installed, { s.setupSelected[i.id] = it }, enabled = !i.installed && !s.setupBusy)
+                    Column(Modifier.weight(1f)) {
+                        Text(i.label, style = MaterialTheme.typography.titleSmall)
+                        Text("~${i.sizeMb} MB · ${i.note}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Text(if (i.installed) "Installed ✓" else "Missing", fontSize = 12.sp, color = if (i.installed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
+                }
+            }
+        }
+        if (chosen.isNotEmpty()) Text("Download size: %.1f GB".format(totalMb / 1000.0) + if (!s.onWifi()) " — you are not on Wi-Fi, this may use a lot of mobile data" else "", fontSize = 13.sp, color = if (s.onWifi()) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
+        val p = maxOf(s.localProgress, s.localImageProgress)
+        if (s.setupBusy) { if (p >= 0) LinearProgressIndicator(progress = { p / 100f }, modifier = Modifier.fillMaxWidth()) else LinearProgressIndicator(Modifier.fillMaxWidth()) }
+        Button(onClick = { s.installSetup() }, enabled = !s.setupBusy && chosen.isNotEmpty() && s.localSupported) { Text(if (chosen.isEmpty()) "Everything is installed" else "Install selected") }
+        if (s.setupStatus.isNotBlank()) Text(s.setupStatus, fontSize = 13.sp, color = if (s.setupStatus.contains("problems")) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+        Text("Other add-ons (GPU for the chat model, more models) are in More → Local AI.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}

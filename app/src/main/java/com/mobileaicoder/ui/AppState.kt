@@ -439,11 +439,11 @@ class AppState(private val app: Application) {
         else -> imageSetup()?.let { "${it.first.label} · ${it.second}" } ?: "not set (More → Which AI for what)"
     }
     fun useLocalImageAi(spec: ImageModelSpec?) { spec?.let { localImageActive = it.id; store.put("localimg", it.id) }; assignRole(Role.IMAGE, LOCAL_IMAGE_ID) }
-    fun downloadImageModel(spec: ImageModelSpec) {
-        if (localImageBusy) return
-        if (!localImageSupported) { localImageStatus = "Picture AI on this phone needs a recent 64-bit ARM phone."; return }
+    fun downloadImageModel(spec: ImageModelSpec): Job? {
+        if (localImageBusy) return null
+        if (!localImageSupported) { localImageStatus = "Picture AI on this phone needs a recent 64-bit ARM phone."; return null }
         localImageBusy = true; refreshBackground()
-        scope.launch {
+        return scope.launch {
             try {
                 val f = imageFile(spec)
                 if (!LocalModels.looksLikeGguf(f)) {
@@ -567,11 +567,11 @@ class AppState(private val app: Application) {
     }
 
     /** One tap: download (resumable, continues in the background), start, and connect. */
-    fun installLocalModel(spec: LocalModelSpec = localSpec()) {
-        if (localBusy) return
-        if (!localSupported) { localStatus = "On-device AI needs a 64-bit ARM phone; this device is not supported."; return }
+    fun installLocalModel(spec: LocalModelSpec = localSpec(), start: Boolean = true): Job? {
+        if (localBusy) return null
+        if (!localSupported) { localStatus = "On-device AI needs a 64-bit ARM phone; this device is not supported."; return null }
         localBusy = true; refreshBackground()
-        scope.launch {
+        return scope.launch {
             try {
                 val file = fileOf(spec)
                 if (!LocalModels.looksLikeGguf(file)) {
@@ -579,6 +579,7 @@ class AppState(private val app: Application) {
                     withContext(Dispatchers.IO) { ModelDownloader().download(LocalModels.resolveUrl(spec), file, expectedBytes = spec.sizeMb * 1_000_000L, retries = 3) { d, t -> if (t > 0) { val p = (d * 100 / t).toInt(); if (p != localProgress) { localProgress = p; if (p % 5 == 0) refreshBackground() } } } }
                     refreshLocalFiles()
                 }
+                if (!start) { localProgress = -1; ensureLocalAccount(); localStatus = "Downloaded ${spec.label}."; return@launch }
                 localProgress = -1; localStatus = "Starting the model… (the first start can take a minute)"
                 val err = launchLocalServer(file)
                 if (err != null) { localStatus = err; return@launch }
@@ -617,6 +618,45 @@ class AppState(private val app: Application) {
             s.action = "Loading the on-phone model…"; s.log("Loading ${preferred.name}${if (localActiveModel != null && localActiveModel != preferred.name) " (better suited for ${want.lowercase()})" else ""}")
             launchLocalServer(preferred)
         } catch (e: Exception) { "The on-phone model could not be started: ${e.message?.take(160)}" }
+    }
+
+    // ---- setup & components: find what is missing and install it in one go ----
+    class SetupItem(val id: String, val label: String, val sizeMb: Int, val installed: Boolean, val note: String)
+    val setupSelected = mutableStateMapOf<String, Boolean>()
+    var setupBusy by mutableStateOf(false)
+    var setupStatus by mutableStateOf("")
+    fun setupItems(): List<SetupItem> {
+        val chat = localSpec("Chat"); val code = localSpec("Code"); val img = LocalImageModels.all[0]
+        return listOf(
+            SetupItem("chat", "Chat AI on this phone: ${chat.label}", chat.sizeMb, LocalModels.looksLikeGguf(fileOf(chat)), "Answers questions without internet"),
+            SetupItem("code", "Code AI on this phone: ${code.label}", code.sizeMb, LocalModels.looksLikeGguf(fileOf(code)), "Helps build projects without internet"),
+            SetupItem("image", "Picture AI on this phone: ${img.label}", img.sizeMb, imageInstalled(img), "Draws pictures without internet"),
+        )
+    }
+    fun setupMissingCount() = setupItems().count { !it.installed }
+    fun isSetupSelected(i: SetupItem) = !i.installed && (setupSelected[i.id] ?: (i.id != "code"))
+    fun onWifi(): Boolean = runCatching { val cm = app.getSystemService(android.net.ConnectivityManager::class.java); cm.getNetworkCapabilities(cm.activeNetwork)?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true }.getOrDefault(false)
+    /** Downloads every selected, missing component one after the other (resumable, keeps going in the background). */
+    fun installSetup() {
+        if (setupBusy) return
+        val todo = setupItems().filter { isSetupSelected(it) }
+        if (todo.isEmpty()) { setupStatus = "Nothing selected."; return }
+        setupBusy = true; setupStatus = "Starting…"
+        scope.launch {
+            val problems = mutableListOf<String>()
+            try {
+                todo.forEachIndexed { i, it ->
+                    setupStatus = "(${i + 1}/${todo.size}) Installing: ${it.label}"
+                    val job = when (it.id) { "chat" -> installLocalModel(localSpec("Chat"), start = false); "code" -> installLocalModel(localSpec("Code"), start = false); else -> downloadImageModel(LocalImageModels.all[0]) }
+                    if (job == null) problems += "${it.label}: busy or not supported" else job.join()
+                    val st = if (it.id == "image") localImageStatus else localStatus
+                    if (st.startsWith("Failed") || st.contains("not enough", true) || st.contains("Not enough")) problems += "${it.label}: $st"
+                }
+            } finally {
+                setupBusy = false
+                setupStatus = if (problems.isEmpty()) "All done. Everything you selected is installed." else "Finished with problems:\n" + problems.joinToString("\n")
+            }
+        }
     }
 
     // ---- background work (foreground service) ----

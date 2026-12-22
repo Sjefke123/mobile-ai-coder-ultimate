@@ -12,8 +12,8 @@ android {
         applicationId = "com.mobileaicoder.ultimate"
         minSdk = 26
         targetSdk = 35
-        versionCode = 11
-        versionName = "0.9.0"
+        versionCode = 12
+        versionName = "0.9.1"
     }
     // Fixed signing key so that in-app updates install over the previous version. This is the standard
     // public Android *debug* key: fine for sideloading/testing, replace with your own keystore before publishing.
@@ -72,3 +72,14 @@ tasks.withType<Test>().configureEach {
     environment("HOME", home.path)
     environment("XDG_CONFIG_HOME", home.path)
 }
+
+// GitHub allows files up to 100 MB. Fail the build early when the APK gets close, so heavy parts can be moved out in time.
+tasks.register("checkApkSize") {
+    doLast {
+        val apk = layout.buildDirectory.file("outputs/apk/debug/app-debug.apk").get().asFile
+        val mb = apk.length() / 1024.0 / 1024.0
+        println("APK size: %.1f MB (limit 95 MB)".format(mb))
+        if (apk.exists() && mb > 95) throw GradleException("APK is %.1f MB; GitHub's file limit is 100 MB. Move large native binaries to separate downloads before releasing.".format(mb))
+    }
+}
+afterEvaluate { tasks.findByName("assembleDebug")?.finalizedBy("checkApkSize") }

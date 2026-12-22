@@ -5,8 +5,10 @@
 An Android app that runs a tool-using AI coding agent directly on your phone — no computer needed.
 Kotlin + Jetpack Compose, warm Claude-style design (terracotta accent, light and dark).
 
-**Download (Android):** [mobile-ai-coder-v0.9.0.apk](https://github.com/Sjefke123/mobile-ai-coder-ultimate/raw/main/releases/mobile-ai-coder-v0.9.0.apk) — open it on your phone and allow "install unknown apps". (Debug-signed build.)
+**Download (Android):** [mobile-ai-coder-v0.9.1.apk](https://github.com/Sjefke123/mobile-ai-coder-ultimate/raw/main/releases/mobile-ai-coder-v0.9.1.apk) — open it on your phone and allow "install unknown apps". (Debug-signed build.)
 
+> **v0.9.1:** More → Setup & components finds what is missing (chat AI, code AI, picture AI for this phone) and installs the selected parts in one go, with size and Wi-Fi hint. The build now fails if the APK nears GitHub's 100 MB file limit (currently ~59 MB).
+>
 > **v0.9.0:** picture AI on the phone (stable-diffusion.cpp, GGUF: SD-Turbo fast / SD 1.5 detailed; More → Local AI → Picture AI) with a clear “Photo AI: …” label, and Team now sets itself up automatically (edit it only if you want).
 >
 > **v0.8.0:** chat websites (Claude, ChatGPT, Gemini, DeepSeek, Google) now open in your real browser (Custom Tab) — logins, Google sign-in and subscriptions just work; the embedded web view is gone (sites blocked it). Share any page/text to Mobile AI Coder from any app to ask your AI about it (public pages are read by the app); copied API keys are recognised when you come back from the key page.

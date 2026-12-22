@@ -30,7 +30,7 @@ fun MoreScreen(s: AppState, goCode: () -> Unit) {
         "Create" to listOf(MoreItem("images", "Pictures", "Make images with AI"), MoreItem("skills", "Skills", "Reusable instructions")),
         "Developer" to listOf(MoreItem("projects", "Projects", "Create, import, export, share"), MoreItem("git", "Git", "Commit, pull, push"), MoreItem("terminal", "Terminal", "Phone shell"),
             MoreItem("adb", "ADB terminal", "Shizuku, root, network, USB"), MoreItem("mcp", "MCP servers", "Extra tools for the agent")),
-        "App" to listOf(MoreItem("about", "About & updates", "Version, update, limits")),
+        "App" to listOf(MoreItem("setup", "Setup & components", "Download what is missing, in one go"), MoreItem("about", "About & updates", "Version, update, limits")),
     )
     val current = groups.flatMap { it.second }.firstOrNull { it.id == page }
     if (current == null) {
@@ -56,6 +56,7 @@ fun MoreScreen(s: AppState, goCode: () -> Unit) {
                 "accounts" -> AccountsScreen(s); "roles" -> RolesScreen(s); "local" -> LocalAiScreen(s); "personas" -> PersonasScreen(s); "routing" -> RoutingScreen(s)
                 "images" -> ImagesScreen(s); "skills" -> SkillsScreen(s)
                 "projects" -> ProjectsScreen(s) { page = null; goCode() }; "git" -> GitScreen(s); "terminal" -> TerminalScreen(s); "adb" -> AdbScreen(s); "mcp" -> McpScreen(s)
+                "setup" -> SetupScreen(s)
                 else -> AboutScreen(s)
             }
         }

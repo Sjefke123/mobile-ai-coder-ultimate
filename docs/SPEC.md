@@ -35,6 +35,10 @@ No mock-ups, no dead buttons; limitations are documented instead of hidden.
 | Give a direct download link / save / share whatever the AI makes | Done: Share sheet, Save, and a secret-gist link for text files |
 | Folder on the phone (not Downloads) where everything goes automatically | Done: `Documents/MobileAICoder/<project>/…`, pictures in `Pictures/MobileAICoder` (no permission needed). Working copies stay in private storage |
 
+## Size policy
+The APK must stay under GitHub's 100 MB file limit (build fails above 95 MB; now ~59 MB). Big AI models are never inside the APK: they are downloaded in the app (More → Setup & components / Local AI).
+Native programs (llama.cpp, stable-diffusion.cpp) must be inside the APK: modern Android does not allow running programs downloaded into the app's own folder. If the APK ever gets too big, the plan is to move the large native binaries (picture engine, GPU build) into small add-on APKs signed with the same key and installed from inside the app.
+
 ## Known gaps
 OAuth logins; Linux userland on the phone (Python/Node/Gradle); LSP; ADB Wi-Fi pairing without Shizuku; stdio MCP;
 parallel multi-agent execution (specialists are read-only advisers); 32-bit ARM and x86 phones for the local model.
