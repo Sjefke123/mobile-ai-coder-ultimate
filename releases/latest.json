@@ -1,7 +1,7 @@
 {
-  "versionCode": 19,
-  "versionName": "0.9.8",
-  "apkUrl": "https://github.com/Sjefke123/mobile-ai-coder-ultimate/raw/main/releases/mobile-ai-coder-v0.9.8.apk",
-  "sha256": "2c9d81adaa48d86977bfa6b3f36cd398d328330c993bf4b91e198c31def8142c",
-  "notes": "Calmer chat screen: AI choice and options in clear bottom sheets."
+  "versionCode": 20,
+  "versionName": "0.9.9",
+  "apkUrl": "https://github.com/Sjefke123/mobile-ai-coder-ultimate/raw/main/releases/mobile-ai-coder-v0.9.9.apk",
+  "sha256": "5918df3993ac3e93e2b68720243134b63a115b62da72cf48fc858de7488c1822",
+  "notes": "Auto skips AIs without credit; an AI you choose stays; chat scrolls with the keyboard."
 }
