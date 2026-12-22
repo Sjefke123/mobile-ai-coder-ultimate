@@ -85,7 +85,7 @@ class Workspace(root: File) {
 
     /** Runs a shell command in the project directory. Output is capped; the process is killed on timeout. */
     fun run(command: String, timeoutSec: Long = 60): String {
-        val p = ProcessBuilder("sh", "-c", command).directory(root).redirectErrorStream(true).start()
+        val p = ProcessBuilder(if (System.getProperty("os.name").orEmpty().lowercase().contains("win")) listOf("cmd", "/c", command) else listOf("sh", "-c", command)).directory(root).redirectErrorStream(true).start()
         val out = StringBuilder()
         val reader = com.mobileaicoder.util.daemon("cmd-reader") { p.inputStream.bufferedReader().useLines { ls -> ls.forEach { if (out.length < 20_000) out.appendLine(it) } } }
         val done = p.waitFor(timeoutSec, TimeUnit.SECONDS)

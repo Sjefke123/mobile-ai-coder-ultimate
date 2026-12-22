@@ -1,0 +1,211 @@
+'use strict';
+const $ = (s) => document.querySelector(s);
+const OR_MODELS = [['Claude Sonnet','anthropic/claude-sonnet-4.5'],['GPT','openai/gpt-4.1'],['Gemini Flash (cheap)','google/gemini-2.5-flash'],['DeepSeek (cheap)','deepseek/deepseek-chat'],['Llama 3.3 70B (free)','meta-llama/llama-3.3-70b-instruct:free']];
+const QUESTIONS = { chat: ['Explain how the internet works in simple words','Help me write a friendly message','Give me 5 ideas for a weekend project'], code: ['Make me a simple website about my hobby','Make a to-do list app I can open in the browser','Explain what is in this project'] };
+let S = null;                       // app state from the server
+let tab = 'chats';                  // chats | code | login | settings
+let cur = { chats: null, code: null };
+let sess = null, sessJson = '';
+let loginProvider = null;
+let E = [];                        // code engines (Claude Code, Gemini CLI), loaded when needed
+async function loadEngines() { try { E = await api('/api/engines'); } catch (e) { E = []; } if (tab === 'login') renderLogin(); else if (tab === 'code' && sess) { const sel = $('#engine'); if (sel) fillEngine(sel); } }
+
+function h(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (k === 'class') e.className = v; else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (v === true) e.setAttribute(k, ''); else if (v !== false && v != null) e.setAttribute(k, v);
+  }
+  for (const c of kids.flat()) if (c != null && c !== false) e.append(c.nodeType ? c : document.createTextNode(String(c)));
+  return e;
+}
+async function api(path, body) {
+  const opt = body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
+  const r = await fetch(path, opt); const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || r.statusText); return j;
+}
+// Browsers block a window that opens only after a network call. Open it at once (while the click still counts), fill in the address later.
+async function openAsync(getUrl) {
+  const w = window.open('', '_blank');
+  try { const u = await getUrl(); if (w) w.location.href = u; else window.open(u, '_blank'); } catch (e) { if (w) w.close(); toast(e.message); }
+}
+function toast(msg) { const t = $('#toast'); t.textContent = msg; t.style.display = 'block'; clearTimeout(t._t); t._t = setTimeout(() => t.style.display = 'none', 3500); }
+function modal(content) { const m = $('#modal'); m.replaceChildren(h('div', { class: 'dialog' }, content)); m.classList.add('on'); }
+function closeModal() { $('#modal').classList.remove('on'); }
+const kind = () => tab === 'code' ? 'code' : 'chat';
+
+// ---- text with code blocks, built with DOM nodes (never innerHTML) ----
+function fmt(text) {
+  const out = []; const parts = text.split('```');
+  parts.forEach((p, i) => { if (i % 2) out.push(h('pre', {}, p.replace(/^[a-zA-Z0-9_+-]*\n/, ''))); else if (p) out.push(p); });
+  return out;
+}
+
+async function refresh() { S = await api('/api/state'); renderSide(); if (['login', 'settings'].includes(tab)) renderMain(); }
+
+// ---- sidebar ----
+function renderSide() {
+  const side = $('#side'); if (!S) return;
+  const nav = h('div', { class: 'nav' }, ['chats:Chats', 'code:Code', 'create:Create', 'login:Login', 'settings:More'].map(x => { const [id, label] = x.split(':'); return h('button', { class: tab === id ? 'on' : '', onclick: () => { tab = id; renderSide(); renderMain(); } }, label); }));
+  const kids = [h('div', { class: 'brand' }, 'Mobile AI Coder'), nav];
+  if (S.update) kids.push(h('div', { class: 'card', style: 'margin:0 4px 8px' }, h('strong', {}, 'New version ' + S.update.version), h('span', { class: 'muted' }, S.update.notes), h('button', { class: 'primary', onclick: () => window.open(S.update.page, '_blank') }, 'Download')));
+  if (tab === 'chats') {
+    kids.push(h('button', { class: 'ghost', onclick: newChat }, '+ New chat'));
+    S.chats.forEach(c => kids.push(h('div', { class: 'item' + (cur.chats === c.name ? ' on' : ''), onclick: () => openSession('chat', c.name) }, h('span', {}, (c.running ? '● ' : '') + c.title), h('span', { class: 'x', onclick: (e) => { e.stopPropagation(); del('chat', c.name); } }, '✕'))));
+  } else if (tab === 'code') {
+    kids.push(h('button', { class: 'ghost', onclick: newProject }, '+ New project'));
+    S.projects.forEach(p => kids.push(h('div', { class: 'item' + (cur.code === p ? ' on' : ''), onclick: () => openSession('code', p) }, h('span', {}, p), h('span', { class: 'x', onclick: (e) => { e.stopPropagation(); del('code', p); } }, '✕'))));
+  }
+  side.replaceChildren(...kids);
+}
+async function newChat() { const s = await api('/api/session/create', { kind: 'chat' }); cur.chats = s.name; await refresh(); openSession('chat', s.name); }
+async function newProject() { const name = prompt('Name of the new project', 'my-project'); if (!name) return; const s = await api('/api/session/create', { kind: 'code', name }); cur.code = s.name; await refresh(); openSession('code', s.name); }
+async function del(k, name) { if (!confirm('Delete this ' + (k === 'code' ? 'project and its files' : 'chat') + '?')) return; await api('/api/session/delete', { kind: k, name }); if (cur[k === 'code' ? 'code' : 'chats'] === name) cur[k === 'code' ? 'code' : 'chats'] = null; sess = null; await refresh(); renderMain(); }
+function openSession(k, name) { cur[k === 'code' ? 'code' : 'chats'] = name; sess = null; sessJson = ''; renderSide(); renderMain(); poll(); }
+
+// ---- main area ----
+function renderMain() {
+  if (!S) return;
+  if (tab === 'login') return renderLogin();
+  if (tab === 'create') return renderCreate();
+  if (tab === 'settings') return renderSettings();
+  const name = cur[tab === 'code' ? 'code' : 'chats'];
+  const main = $('#main');
+  if (!S.accounts.length && tab === 'chats') { main.replaceChildren(h('div', { class: 'page' }, h('h1', {}, 'Welcome'), h('p', { class: 'muted' }, 'Connect an AI first: open the Login tab and pick how you want to log in.'), h('div', {}, h('button', { class: 'primary', onclick: () => { tab = 'login'; renderSide(); renderMain(); } }, 'Go to Login')))); return; }
+  if (!name) { main.replaceChildren(h('div', { class: 'empty' }, h('h2', {}, tab === 'code' ? 'What do you want to make?' : 'What do you want to talk about?'), h('button', { class: 'primary', onclick: tab === 'code' ? newProject : newChat }, tab === 'code' ? '+ New project' : '+ New chat'))); return; }
+  const aiSel = h('select', { id: 'ai', onchange: chooseAi });
+  aiSel.append(h('option', { value: '|' }, 'AI: Automatic (recommended)'));
+  S.accounts.forEach(a => { if (a.kind === 'OPENROUTER') OR_MODELS.forEach(([l, m]) => aiSel.append(h('option', { value: a.id + '|' + m }, l + ' (OpenRouter)'))); else aiSel.append(h('option', { value: a.id + '|' }, a.label + ' · ' + a.model)); });
+  const head = h('div', { class: 'head' }, h('h2', { id: 'title' }, name), aiSel);
+  if (tab === 'code') { const eng = h('select', { id: 'engine', title: 'Which AI tool does the work', onchange: async (e) => { try { await api('/api/session/engine', { kind: 'code', name, engine: e.target.value }); if (sess) sess.engine = e.target.value; fillEngine(e.target); } catch (er) { toast(er.message); } } }); fillEngine(eng); head.append(eng); if (!E.length) loadEngines(); }
+  if (tab === 'code') head.append(h('label', { class: 'row muted' }, h('input', { type: 'checkbox', id: 'plan', onchange: (e) => api('/api/session/mode', { kind: 'code', name, plan: e.target.checked }) }), 'Plan only'), h('button', { class: 'ghost', onclick: () => api('/api/folder', { kind: 'code', name }).then(r => toast('Folder: ' + r.path)) }, 'Open folder'));
+  const msgs = h('div', { id: 'msgs' });
+  const comp = h('div', { id: 'composer' }, h('textarea', { id: 'input', placeholder: tab === 'code' ? 'Describe what to build or fix…' : 'Message…', onkeydown: (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }, oninput: (e) => { e.target.style.height = '46px'; e.target.style.height = Math.min(160, e.target.scrollHeight) + 'px'; } }), h('button', { class: 'primary', id: 'sendbtn', onclick: send }, 'Send'));
+  main.replaceChildren(head, msgs, h('div', { id: 'status', class: 'status' }), comp);
+  sessJson = ''; paint(); $('#input').focus();
+}
+function fillEngine(sel) {
+  const keep = sess ? sess.engine : 'builtin'; sel.replaceChildren(h('option', { value: 'builtin' }, 'Engine: built-in AI'));
+  E.forEach(e => sel.append(h('option', { value: e.id, disabled: !e.installed }, 'Engine: ' + e.label + (e.installed ? '' : ' (not installed)'))));
+  sel.value = keep; const ai = $('#ai'); if (ai) ai.style.display = keep === 'builtin' ? '' : 'none';
+}
+async function chooseAi() { const [acc, model] = $('#ai').value.split('|'); await api('/api/session/choose', { kind: kind(), name: cur[tab === 'code' ? 'code' : 'chats'], account: acc, model }); }
+async function send() {
+  const name = cur[tab === 'code' ? 'code' : 'chats']; const ta = $('#input'); const text = ta.value.trim(); if (!text || !name) return;
+  ta.value = ''; ta.style.height = '46px';
+  try { await api('/api/session/send', { kind: kind(), name, text }); } catch (e) { toast(e.message); ta.value = text; }
+  poll();
+}
+async function stop() { await api('/api/session/stop', { kind: kind(), name: cur[tab === 'code' ? 'code' : 'chats'] }); }
+
+// ---- messages ----
+function paint() {
+  if (!sess || !$('#msgs')) return;
+  const msgs = $('#msgs'); const nearBottom = msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < 80;
+  const kids = [];
+  if (!sess.lines.length) kids.push(h('div', { class: 'empty' }, h('h2', {}, sess.kind === 'code' ? 'What do you want to make?' : 'What do you want to talk about?'), QUESTIONS[sess.kind].map(q => h('button', { class: 'ghost', onclick: () => { $('#input').value = q; send(); } }, q))));
+  sess.lines.forEach(l => {
+    if (l.k === 'tool' && sess.kind !== 'code') return;
+    if (l.k === 'summary') { const [entry, files] = [l.t.split('\n')[0], l.t.split('\n')[1].split(',').filter(Boolean)];
+      kids.push(h('div', { class: 'summary' }, h('strong', {}, '✓ Done — ' + files.length + ' file' + (files.length === 1 ? '' : 's') + ' in your project'), h('code', {}, files.slice(0, 8).join('\n') + (files.length > 8 ? '\n… and ' + (files.length - 8) + ' more' : '')),
+        h('div', { class: 'row' }, entry && h('button', { class: 'primary', onclick: () => openAsync(async () => (await api('/api/website', { name: sess.name, entry })).url) }, 'Open website'), h('button', { class: 'ghost', onclick: () => api('/api/folder', { kind: 'code', name: sess.name }).then(r => toast('Folder: ' + r.path)) }, 'Open folder')),
+        h('span', { class: 'muted' }, 'All files are in: ' + S.home + '/projects/' + sess.name))); return; }
+    kids.push(h('div', { class: 'msg ' + l.k }, fmt(l.t)));
+  });
+  msgs.replaceChildren(...kids); if (nearBottom) msgs.scrollTop = msgs.scrollHeight;
+  const st = $('#status'); if (st) st.replaceChildren(...(sess.running ? [h('div', { class: 'spin' }), sess.action || 'Working…'] : []));
+  const b = $('#sendbtn'); if (b) { b.textContent = sess.running ? 'Stop' : 'Send'; b.onclick = sess.running ? stop : send; }
+  const eg = $('#engine'); if (eg && document.activeElement !== eg) { if (!E.length || eg.options.length !== E.length + 1) fillEngine(eg); eg.value = sess.engine; }
+  const ai = $('#ai'); if (ai) ai.style.display = sess.engine && sess.engine !== 'builtin' ? 'none' : '';
+  if (ai && document.activeElement !== ai) ai.value = (sess.accountOverride || '') + '|' + (sess.modelOverride || '');
+  const t = $('#title'); if (t) t.textContent = sess.kind === 'code' ? sess.name : sess.title;
+  if (sess.approval) showApproval(sess.approval); else if ($('#modal').dataset.approval) { $('#modal').dataset.approval = ''; closeModal(); }
+}
+function showApproval(a) {
+  const m = $('#modal'); if (m.dataset.approval === a.id) return; m.dataset.approval = a.id;
+  const answer = async (allow) => { m.dataset.approval = ''; closeModal(); await api('/api/session/approve', { kind: sess.kind, name: sess.name, id: a.id, allow: String(allow) }); poll(); };
+  modal([h('h3', {}, 'Allow this action?'), h('pre', {}, a.description), h('div', { class: 'row' }, h('button', { class: 'primary', onclick: () => answer(true) }, 'Allow'), h('button', { class: 'ghost', onclick: () => answer(false) }, 'Deny'))]);
+}
+async function poll() {
+  const name = cur[tab === 'code' ? 'code' : 'chats']; if (!name || !['chats', 'code'].includes(tab)) return;
+  try { const text = JSON.stringify(await (await fetch('/api/session?kind=' + kind() + '&name=' + encodeURIComponent(name))).json()); if (text !== sessJson) { sessJson = text; sess = JSON.parse(text); paint(); } } catch (e) { }
+}
+setInterval(poll, 700); setInterval(() => { if (S) api('/api/state').then(s => { S = s; if (['chats', 'code'].includes(tab)) renderSide(); }); }, 4000);
+
+// ---- login ----
+function renderLogin() {
+  const main = $('#main'); const kids = [h('h1', {}, 'Login'), h('div', { class: 'muted' }, 'Choose what you want to log in with. You can add more than one; the one with the dot is used when the app picks automatically.')];
+  kids.push(h('h3', {}, 'Connected'));
+  if (!S.accounts.length) kids.push(h('div', { class: 'muted' }, 'Nothing connected yet.'));
+  S.accounts.forEach(a => kids.push(h('div', { class: 'card' }, h('div', { class: 'row' }, h('input', { type: 'radio', name: 'act', checked: S.activeId === a.id, onchange: () => api('/api/active', { id: a.id }).then(refresh) }), h('strong', {}, a.label), h('span', { class: 'muted' }, a.model), h('span', { style: 'flex:1' }), h('button', { class: 'link', onclick: () => { api('/api/accounts/delete', { id: a.id }).then(refresh); } }, 'Log out / remove')),
+    a.problem && h('div', { class: 'row' }, h('span', { class: 'warn' }, '⚠ Skipped when automatic: ' + a.problem), h('button', { class: 'link', onclick: () => api('/api/accounts/retry', { id: a.id }).then(refresh) }, 'Try again')))));
+  kids.push(h('h3', {}, 'Code engines'));
+  kids.push(h('div', { class: 'muted' }, 'For Code projects you can let the real Claude Code or Gemini CLI do the work. They are the official tools: you log in inside them with your own account, and they follow their own terms. This app only starts them in your project folder.'));
+  if (!E.length) { kids.push(h('div', { class: 'muted' }, 'Looking for installed tools…')); loadEngines(); }
+  E.forEach(e => kids.push(h('div', { class: 'card' }, h('div', { class: 'row' }, h('strong', {}, e.label), e.installed ? h('span', { class: 'good' }, 'Installed ' + (e.version || '')) : h('span', { class: 'muted' }, 'Not installed'),
+      e.installed && e.canCheckLogin && (e.loggedIn ? h('span', { class: 'good' }, '· logged in ✓') : h('span', { class: 'warn' }, '· not logged in')), h('span', { style: 'flex:1' }),
+      e.site && h('button', { class: 'link', onclick: () => window.open(e.site, '_blank') }, 'About')),
+    h('div', { class: 'row' }, !e.installed && h('button', { class: 'primary', disabled: e.install && !String(e.install).startsWith('failed') && e.install !== 'done', onclick: async () => { if (!confirm('Install ' + e.label + ' on this computer?\n\nThis runs:  ' + e.npm + '\n(needs Node.js)')) return; try { await api('/api/engine/install', { id: e.id }); watchInstall(); } catch (er) { toast(er.message); } } }, e.install && !String(e.install).startsWith('failed') && e.install !== 'done' ? 'Installing…' : 'Install'),
+      e.installed && h('button', { class: 'primary', onclick: async () => { try { await api('/api/engine/login', { id: e.id }); toast('A terminal opened: log in there, then press "Check again" here.'); } catch (er) { toast(er.message); } } }, 'Log in'),
+      h('button', { class: 'ghost', onclick: () => { E = []; renderLogin(); } }, 'Check again')),
+    e.install && e.install !== 'done' && h('span', { class: String(e.install).startsWith('failed') ? 'warn' : 'muted' }, e.install))));
+  kids.push(h('h3', {}, 'Log in or add a key'));
+  kids.push(h('div', { class: 'card' + (loginProvider === 'router' ? ' open' : ''), onclick: () => { loginProvider = loginProvider === 'router' ? null : 'router'; renderLogin(); } }, h('strong', {}, 'Log in with Google, GitHub or e-mail'), h('span', { class: 'muted' }, 'One login for Claude, GPT, Gemini, DeepSeek and more (via OpenRouter). You pay per use from your own credit; some models are free.'),
+    loginProvider === 'router' && h('div', { onclick: (e) => e.stopPropagation(), style: 'display:flex;flex-direction:column;gap:8px' }, h('span', { class: 'muted' }, 'A browser tab opens for the login. The app then gets its own key automatically. This is not your Claude or ChatGPT subscription — those do not allow other apps to use them.'),
+      h('div', {}, h('button', { class: 'primary', disabled: S.loginBusy, onclick: () => { openAsync(async () => (await api('/api/login/openrouter', {})).url).then(watchLogin); } }, S.loginBusy ? 'Waiting for the browser…' : 'Log in with the browser')), S.loginStatus && h('span', { class: S.loginStatus.startsWith('Logged') ? 'good' : 'muted' }, S.loginStatus))));
+  S.providers.forEach(p => kids.push(h('div', { class: 'card' + (loginProvider === p.id ? ' open' : ''), onclick: () => { loginProvider = loginProvider === p.id ? null : p.id; renderLogin(); } }, h('strong', {}, p.label), h('span', { class: 'muted' }, p.needsKey ? 'Your own API key' : 'Runs on a computer in your network — no key'),
+    loginProvider === p.id && providerForm(p))));
+  main.replaceChildren(h('div', { class: 'page' }, kids));
+}
+function providerForm(p) {
+  const key = h('input', { type: 'password', placeholder: 'Paste key here', style: 'width:100%' }); const url = h('input', { value: p.baseUrl, style: 'width:100%' }); const model = h('input', { value: p.model, style: 'width:100%' }); const msg = h('span', { class: 'muted' });
+  return h('div', { onclick: (e) => e.stopPropagation(), style: 'display:flex;flex-direction:column;gap:8px' }, h('span', { class: 'muted', style: 'white-space:pre-wrap' }, p.info),
+    p.keyUrl && h('div', {}, h('button', { class: 'ghost', onclick: () => window.open(p.keyUrl, '_blank') }, 'Log in and create a key ↗')),
+    p.needsKey && key, h('details', {}, h('summary', { class: 'muted' }, 'Advanced (server address, model)'), h('div', { style: 'display:flex;flex-direction:column;gap:6px;margin-top:6px' }, url, model)),
+    h('div', {}, h('button', { class: 'primary', onclick: async (ev) => { ev.target.disabled = true; msg.textContent = 'Checking…'; try { await api('/api/accounts', { kind: p.id, key: key.value, baseUrl: url.value, model: model.value }); toast('Connected ✓'); loginProvider = null; await refresh(); } catch (e) { msg.className = 'warn'; msg.textContent = e.message; ev.target.disabled = false; } } }, 'Connect')), msg);
+}
+function watchInstall() { const t = setInterval(async () => { await loadEngines(); if (!E.some(e => e.install && e.install !== 'done' && !String(e.install).startsWith('failed'))) clearInterval(t); }, 2000); }
+function watchLogin() { const t = setInterval(async () => { await refresh(); if (!S.loginBusy) clearInterval(t); }, 1500); }
+
+// ---- create: photos and films ----
+let mtype = 'image', mediaJson = '';
+async function renderCreate() {
+  let M; try { M = await api('/api/media'); } catch (e) { return toast(e.message); }
+  if (tab !== 'create') return;
+  const film = mtype === 'video'; const makers = M.makers.filter(m => m.type === mtype);
+  const pick = (t) => h('button', { class: 'chip' + (mtype === t ? ' on' : ''), onclick: () => { mtype = t; renderCreate(); } }, t === 'image' ? 'Photo' : 'Film');
+  const kids = [h('h1', {}, 'Create'), h('div', { class: 'row' }, pick('image'), pick('video'))];
+  if (!makers.length) kids.push(h('div', { class: 'card' }, h('span', {}, film ? 'Films are made with Google Veo. Add a Google Gemini key first; Google only makes films for keys with billing turned on.' : 'Photos need an OpenAI or Google Gemini key.'), h('div', {}, h('button', { class: 'primary', onclick: () => { tab = 'login'; renderSide(); renderMain(); } }, 'Go to Login'))));
+  else {
+    const who = h('select', { id: 'mwho', onchange: () => { model.value = makers.find(m => m.id === who.value).model; } }, makers.map(m => h('option', { value: m.id }, m.label)));
+    const model = h('input', { id: 'mmodel', value: makers[0].model, style: 'width:100%' });
+    const text = h('textarea', { id: 'mprompt', rows: 3, placeholder: film ? 'Describe the film: what happens, where, what style…' : 'Describe the photo…' });
+    kids.push(h('div', { class: 'card' }, text, h('details', { open: !makers[0].model }, h('summary', { class: 'muted' }, 'Advanced (login, model)'), h('div', { class: 'row', style: 'margin-top:6px' }, who, model)),
+      h('div', { class: 'row' }, h('button', { class: 'primary', onclick: async () => {
+        if (!text.value.trim()) return toast('Describe what you want to see first');
+        if (film && !confirm('Make this film?\n\nYour provider charges your account for each film, often several dollars. Check the price at your provider.')) return;
+        try { await api('/api/media/make', { type: mtype, account: who.value, model: model.value, prompt: text.value }); text.value = ''; pollMedia(); } catch (e) { toast(e.message); }
+      } }, film ? 'Make film' : 'Make photo'), h('span', { class: 'muted' }, film ? 'Costs money per film · takes a few minutes' : 'Costs a little of your credit per photo'))));
+  }
+  kids.push(h('div', { id: 'media' }));
+  $('#main').replaceChildren(h('div', { class: 'page' }, kids)); mediaJson = ''; paintMedia(M);
+}
+function paintMedia(M) {
+  const box = $('#media'); const j = JSON.stringify([M.jobs, M.files]); if (!box || j === mediaJson) return; mediaJson = j;
+  const src = (f) => '/api/media/file?name=' + encodeURIComponent(f.name);
+  box.replaceChildren(...M.jobs.map(x => h('div', { class: 'card' }, h('span', {}, x.prompt), x.error ? h('span', { class: 'warn' }, x.error) : h('div', { class: 'row' }, h('div', { class: 'spin' }), h('span', { class: 'muted' }, x.status), h('button', { class: 'link', onclick: () => api('/api/media/stop', { id: x.id }).then(pollMedia) }, 'Stop')))),
+    M.files.length ? h('div', { class: 'row' }, h('h3', { style: 'flex:1' }, 'Your photos and films'), h('button', { class: 'ghost', onclick: () => api('/api/media/folder', {}).then(r => toast('Folder: ' + r.path)) }, 'Open folder')) : h('span', { class: 'muted' }, 'Your photos and films appear here.'),
+    h('div', { class: 'grid' }, M.files.map(f => h('div', { class: 'card' }, f.video ? h('video', { src: src(f), controls: true, preload: 'metadata' }) : h('img', { src: src(f), alt: f.name, loading: 'lazy' }), h('a', { href: src(f) + '&download=1', download: f.name }, 'Download')))));
+}
+async function pollMedia() { if (tab !== 'create') return; try { paintMedia(await api('/api/media')); } catch (e) { } }
+setInterval(pollMedia, 2000);
+
+// ---- settings ----
+function renderSettings() {
+  $('#main').replaceChildren(h('div', { class: 'page' }, h('h1', {}, 'More'),
+    h('div', { class: 'card' }, h('div', { class: 'sw' }, h('span', {}, 'Let the AI edit files without asking (you can always look at the files afterwards)'), h('input', { type: 'checkbox', checked: S.autoEdit, onchange: (e) => api('/api/settings', { autoEdit: e.target.checked }).then(refresh) }))),
+    h('div', { class: 'card' }, h('strong', {}, 'Your files'), h('span', { class: 'muted' }, 'Everything the AI makes is in this folder: ' + S.home), h('span', { class: 'muted' }, 'Chats: ' + S.home + '/chats · Projects: ' + S.home + '/projects')),
+    h('div', { class: 'card' }, h('strong', {}, 'AI on your own computer'), h('span', { class: 'muted' }, 'Install Ollama or LM Studio, start it, and add it in the Login tab (no key needed). The model then runs fully on your computer.')),
+    h('div', { class: 'card' }, h('strong', {}, 'Mobile AI Coder for desktop ' + S.version + ' · ' + S.os), h('span', { class: 'muted' }, 'Same AI core as the Android app. Your keys are stored in ~/.mobileaicoder/config.json, readable only by your user account.'), h('div', {}, h('button', { class: 'ghost', onclick: () => { if (confirm('Quit Mobile AI Coder?')) api('/api/quit', {}).then(() => document.body.textContent = 'Closed. You can close this window.'); } }, 'Quit the app')))));
+}
+
+(async () => { try { await refresh(); renderMain(); } catch (e) { document.body.textContent = 'Could not reach the app: ' + e.message; } })();

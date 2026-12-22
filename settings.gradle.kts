@@ -7,3 +7,4 @@ dependencyResolutionManagement {
 }
 rootProject.name = "MobileAICoder"
 include(":app")
+include(":desktop")

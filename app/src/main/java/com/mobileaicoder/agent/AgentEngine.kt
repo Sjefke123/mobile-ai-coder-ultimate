@@ -24,16 +24,17 @@ class AgentEngine(
     private val roles: Map<String, String> = Roles.prompts,
     private val persona: String? = null,
     private val contextHint: String = "",
+    private val platform: String = "an Android phone",
 ) {
 
     private fun systemPrompt(mode: Mode): String = buildString {
         if (mode == Mode.CHAT) { appendLine("You are a friendly, concise assistant inside the Mobile AI Coder app. Answer in the user's language."); persona?.let { appendLine(it) }; return@buildString }
-        appendLine("You are Mobile AI Coder, an autonomous coding agent running on an Android phone, working inside one project directory.")
+        appendLine("You are Mobile AI Coder, an autonomous coding agent running on $platform, working inside one project directory.")
         appendLine("Use the tools to inspect and change real files; never claim to have changed something you did not change with a tool.")
-        appendLine("IMPORTANT: never paste file contents or long code into your replies. Always create or change the files with the tools (write_file / edit_file). Your reply is 1-3 short sentences: what you made and that the user can tap \"Open website\" or look in the project folder. Everything runs on this phone: never tell the user to install software on a computer.")
+        appendLine("IMPORTANT: never paste file contents or long code into your replies. Always create or change the files with the tools (write_file / edit_file). Your reply is 1-3 short sentences: what you made and that the user can tap \"Open website\" or look in the project folder. Everything runs on this device: do the work yourself instead of telling the user to do it.")
         appendLine("Paths are relative to the project root. Explore before editing, make focused changes, and verify with run_command when possible.")
         if (!mode.canModify) appendLine("You are in PLAN mode: you can only read. Produce a concrete step-by-step plan and do not attempt to modify files.")
-        appendLine("The device is Android (toolbox shell only); a command may be unavailable — adapt and report it honestly.")
+        appendLine("Commands run in the device's own shell and a command may be unavailable — adapt and report it honestly.")
         persona?.let { appendLine(); appendLine(it) }
         rolePrompt?.let { appendLine(); appendLine(it); appendLine("Finish with a concise written report; do not ask questions.") }
         if (skillsIndex.isNotBlank()) { appendLine(); appendLine("Available skills (call load_skill with the name when one is relevant):"); appendLine(skillsIndex) }
