@@ -5,7 +5,21 @@
 An Android app that runs a tool-using AI coding agent directly on your phone — no computer needed.
 Kotlin + Jetpack Compose, warm Claude-style design (terracotta accent, light and dark).
 
-**Download (computer):** [Windows](https://github.com/Sjefke123/mobile-ai-coder-ultimate/raw/main/releases/desktop/mobile-ai-coder-win-x64.zip) · [Mac with Apple chip](https://github.com/Sjefke123/mobile-ai-coder-ultimate/raw/main/releases/desktop/mobile-ai-coder-mac-arm64.zip) · [Mac with Intel chip](https://github.com/Sjefke123/mobile-ai-coder-ultimate/raw/main/releases/desktop/mobile-ai-coder-mac-x64.zip) · [Linux](https://github.com/Sjefke123/mobile-ai-coder-ultimate/raw/main/releases/desktop/mobile-ai-coder-linux-x64.tar.gz) — see [Desktop](#desktop).
+**Install on a computer — paste one line, everything else goes by itself:**
+
+Linux or Mac (in *Terminal*):
+
+```
+curl -fsSL https://raw.githubusercontent.com/Sjefke123/mobile-ai-coder-ultimate/main/install.sh | bash
+```
+
+Windows (press Windows+R, paste, Enter):
+
+```
+powershell -c "irm https://raw.githubusercontent.com/Sjefke123/mobile-ai-coder-ultimate/main/install.ps1 | iex"
+```
+
+The same line updates the app later. More about the computer version: [Desktop](#desktop).
 
 **Download (Android):** [mobile-ai-coder-v0.9.11.apk](https://github.com/Sjefke123/mobile-ai-coder-ultimate/raw/main/releases/mobile-ai-coder-v0.9.11.apk) — open it on your phone and allow "install unknown apps". (Debug-signed build.)
 
@@ -93,15 +107,15 @@ session persistence, ZIP (incl. zip-slip), and the ADB handshake against a fake 
 
 ## Desktop
 
-The computer version (Windows 10/11, macOS 11+, Linux x64) uses the same AI core as the Android app. Nothing else has to be installed; Java is included.
+The computer version (Windows 10/11, macOS 11+, Linux x64) uses the same AI core as the Android app. Nothing else has to be installed; Java is included. The one-line install at the top is the easiest; by hand it works like this:
 
 - **Windows:** [download](https://github.com/Sjefke123/mobile-ai-coder-ultimate/raw/main/releases/desktop/mobile-ai-coder-win-x64.zip), right-click the ZIP → *Extract all*, then double-click **Mobile AI Coder**. The app is not signed, so Windows may show “Windows protected your PC”.
 - **Mac:** download for [Apple chip](https://github.com/Sjefke123/mobile-ai-coder-ultimate/raw/main/releases/desktop/mobile-ai-coder-mac-arm64.zip) or [Intel chip](https://github.com/Sjefke123/mobile-ai-coder-ultimate/raw/main/releases/desktop/mobile-ai-coder-mac-x64.zip), open the ZIP, then open the app. It is not signed by Apple, so macOS blocks it the first time; you decide in *System Settings → Privacy & Security* whether to open it.
 - **Linux:** [download](https://github.com/Sjefke123/mobile-ai-coder-ultimate/raw/main/releases/desktop/mobile-ai-coder-linux-x64.tar.gz), unpack, run `./mobile-ai-coder`. `./add-to-menu.sh` adds it to the start menu.
 
-What it does: **Chats**; **Code** projects with the built-in agent, or with the official **Claude Code** or **Gemini CLI** (Login → Code engines installs them with npm, which needs [Node.js](https://nodejs.org); you log in inside the official tool); **Create** for photos (OpenAI or Gemini key) and films (Google Veo, Gemini key with billing), with download. Files are in `MobileAICoder` in your home folder.
+What it does: **Chats**; **Code** projects with the built-in agent, or with the official **Claude Code** or **Gemini CLI** (Login → Code engines → **Install everything**; it also gets Node.js if needed, all in `~/.mobileaicoder`; you log in inside the official tool); **Create** for photos (OpenAI or Gemini key) and films (Google Veo, Gemini key with billing), with download. Files are in `MobileAICoder` in your home folder.
 
-Status: the Linux package was tested from start to finish with a stand-in AI. The Windows and Mac packages were built but not started on a real Windows PC or Mac yet. Claude Code/Gemini runs, photos and films were tested against stand-ins, not the real paid services.
+Status: the Linux package was tested from start to finish with a stand-in AI. The Linux installer was tested for real; the Windows installer ran in PowerShell on Linux (without the shortcuts). The Windows and Mac apps were not started on a real Windows PC or Mac yet. Claude Code/Gemini runs, photos and films were tested against stand-ins, not the real paid services.
 
 Known limits: Claude Code and Gemini CLI cannot ask for approval inside this app, so they may edit files, but commands that would need approval are refused; with auto-edit off they only plan. API keys are stored in `~/.mobileaicoder/config.json` (not encrypted). New versions are announced in the app but downloaded by hand. No on-device AI, ADB, personas or Team yet; use Ollama or LM Studio for local AI.
 

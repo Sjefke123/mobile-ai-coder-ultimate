@@ -23,6 +23,7 @@ pack() {
   esac
   case $t in
     win-*)
+      python3 -c 'import sys; from PIL import Image; Image.open(sys.argv[1]).convert("RGBA").save(sys.argv[2], sizes=[(s, s) for s in (16, 32, 48, 256)])' "$ROOT/../docs/icon.png" "$w/MobileAICoder/icon.ico"
       printf '@echo off\r\ncd /d "%%~dp0"\r\nstart "" "runtime\\bin\\javaw.exe" -jar "app.jar"\r\n' > "$w/MobileAICoder/Mobile AI Coder.bat" ;;
     linux-*)
       cp "$ROOT/../docs/icon.png" "$w/MobileAICoder/icon.png"

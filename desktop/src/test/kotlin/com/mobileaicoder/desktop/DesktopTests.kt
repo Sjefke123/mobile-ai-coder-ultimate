@@ -220,4 +220,26 @@ echo '{"type":"result","is_error":false,"result":"done"}'
         assertTrue(a[0], a[0].contains("auto_edit") && !a[0].contains("--resume")); assertTrue(a[1], a[1].contains("--resume latest"))
         assertEquals("index.html\nindex.html", s.lines.last { it.kind == "summary" }.text)
     }
+
+    @Test fun theRightNodeIsChosenForEveryComputer() {
+        val h = "a".repeat(64); val sums = listOf("linux-x64.tar.gz", "linux-x64.tar.xz", "win-x64.zip", "darwin-arm64.tar.gz").joinToString("\n") { "$h  node-v22.1.0-$it" }
+        assertEquals("node-v22.1.0-linux-x64.tar.gz", ToolSetup.pick(sums, ToolSetup.platform("linux", "amd64"))!!.second)
+        assertEquals("node-v22.1.0-win-x64.zip", ToolSetup.pick(sums, ToolSetup.platform("windows 11", "amd64"))!!.second)
+        assertEquals("node-v22.1.0-darwin-arm64.tar.gz", ToolSetup.pick(sums, ToolSetup.platform("mac os x", "aarch64"))!!.second)
+        assertEquals(22, ToolSetup.major("v22.3.1\n")); assertEquals(0, ToolSetup.major(null))
+    }
+    @Test fun aDamagedNodeDownloadIsRefused() {
+        val m = okhttp3.mockwebserver.MockWebServer(); m.start()
+        m.enqueue(okhttp3.mockwebserver.MockResponse().setBody("${"0".repeat(64)}  node-v22.1.0-${ToolSetup.platform()}")); m.enqueue(okhttp3.mockwebserver.MockResponse().setBody("not node"))
+        val b = tmp.newFolder("nb"); val s = ToolSetup(b, m.url("/x").toString())
+        val e = runCatching { s.npm(emptyList()) {} }.exceptionOrNull(); assertTrue(e.toString(), e!!.message!!.contains("damaged")); assertFalse(s.nodeDir.exists()); m.shutdown()
+    }
+
+    /** Real downloads from nodejs.org and npm; only runs with REAL_NODE=1. */
+    @Test fun realNodeAndToolsInstallOnAnEmptyComputer() {
+        org.junit.Assume.assumeTrue(System.getenv("REAL_NODE") != null)
+        val s = ToolSetup(tmp.newFolder("empty")); val seen = mutableListOf<String>()
+        Engines.all.forEach { e -> s.install(e, emptyList()) { seen += it }; assertNotNull(Engines.find(e.command, s.binDirs())) }
+        assertTrue(java.io.File(s.nodeDir, "bin/node").isFile); assertTrue(seen.toString(), seen.any { it.contains("100%") })
+    }
 }

@@ -60,7 +60,7 @@ class DState(
     val media = MediaStudio(File(homeDir, "media"), scope, mediaPollMs)
     @Volatile var updateInfo: Pair<String, String>? = null
     @Volatile private var config: Config = load()
-    fun anyRunning() = media.anyRunning() || synchronized(this) { sessions.values.any { it.running } }
+    fun anyRunning() = installing() || media.anyRunning() || synchronized(this) { sessions.values.any { it.running } }
     val freeModel = "meta-llama/llama-3.3-70b-instruct:free"
 
     // ---------- config (keys are stored in a file only the current user can read) ----------
@@ -189,7 +189,7 @@ class DState(
             val before = snapshot(s.dir)
             try {
                 val pb = ProcessBuilder(cmd).directory(s.dir).redirectErrorStream(false)
-                pb.environment()["NO_COLOR"] = "1"
+                pb.environment()["NO_COLOR"] = "1"; Engines.setup.addToPath(pb.environment())
                 val p = pb.start(); s.process = p
                 val errText = StringBuilder()
                 Thread { runCatching { p.errorStream.bufferedReader().forEachLine { if (errText.length < 4000) errText.appendLine(it) } } }.apply { isDaemon = true; name = "bg-engine-err"; start() }
@@ -220,20 +220,17 @@ class DState(
         }
     }
 
-    /** Installs the tool with npm (needs Node.js). Runs in the background; the page shows the last line. */
+    /** One click: gets Node.js if needed and installs the tool, all in the app's own folder. The page shows the progress. */
     fun installEngine(id: String) {
         val e = Engines.byId(id) ?: throw IllegalArgumentException("Unknown engine")
-        val npm = Engines.find("npm", engineDirs ?: Engines.defaultSearch()) ?: throw IllegalStateException("Node.js is needed first. Install it from https://nodejs.org (the normal download), then press Install again.")
-        if (installLog[id]?.let { !it.startsWith("done") && !it.startsWith("failed") } == true) return
-        installLog[id] = "Installing…"
+        if (installLog[id]?.let { it != "done" && !it.startsWith("failed") } == true) return
+        installLog[id] = "Starting…"
         Thread({
-            try {
-                val p = ProcessBuilder(Engines.launch(npm, listOf("install", "-g", e.npmPackage))).redirectErrorStream(true).start(); p.outputStream.close()
-                p.inputStream.bufferedReader().forEachLine { if (it.isNotBlank()) installLog[id] = it.take(120) }
-                installLog[id] = if (p.waitFor() == 0) "done" else "failed: ${installLog[id]}. If it says EACCES or permission, install Node.js again for your user, or run the command shown in the Login tab in a terminal."
-            } catch (ex: Exception) { installLog[id] = "failed: ${ex.message}" }
+            try { Engines.setup.install(e, engineDirs ?: Engines.defaultSearch()) { installLog[id] = it }; installLog[id] = "done" }
+            catch (ex: Exception) { installLog[id] = "failed: ${com.mobileaicoder.util.Net.explain(ex.message)}" }
         }, "bg-engine-install").apply { isDaemon = true; start() }
     }
+    fun installing() = installLog.values.any { it != "done" && !it.startsWith("failed") }
 
     /** Opens a terminal window where the official tool asks the user to log in itself. */
     fun loginEngine(id: String) {
@@ -241,11 +238,14 @@ class DState(
         val exe = Engines.find(e.command, engineDirs ?: Engines.defaultSearch()) ?: throw IllegalStateException("${e.label} is not installed yet.")
         val path = exe.absolutePath; require(Regex("[A-Za-z0-9 _./\\:()~-]+").matches(path)) { "Unusual install path; log in by running ${e.command} in a terminal." }
         val args = e.loginArgs.joinToString(" ")
+        val own = Engines.setup.binDirs().joinToString(":") { it.path }
+        require(Os.windows || Regex("[A-Za-z0-9 _./:()~-]+").matches(own)) { "Unusual folder name; log in by running ${e.command} in a terminal." }
+        val sh = "PATH='$own':${'$'}PATH '$path' $args"   // so the terminal also finds our own Node.js
         val ok = when {
-            Os.windows -> runCatching { ProcessBuilder("cmd", "/c", "start", "\"${e.label}\"", "cmd", "/k", "\"$path\" $args").start(); true }.getOrDefault(false)
-            Os.mac -> runCatching { ProcessBuilder("osascript", "-e", "tell application \"Terminal\" to do script \"'$path' $args\"", "-e", "tell application \"Terminal\" to activate").start(); true }.getOrDefault(false)
+            Os.windows -> runCatching { ProcessBuilder("cmd", "/c", "start", "\"${e.label}\"", "cmd", "/k", "\"$path\" $args").also { Engines.setup.addToPath(it.environment()) }.start(); true }.getOrDefault(false)
+            Os.mac -> runCatching { ProcessBuilder("osascript", "-e", "tell application \"Terminal\" to do script \"$sh\"", "-e", "tell application \"Terminal\" to activate").start(); true }.getOrDefault(false)
             else -> listOf(listOf("x-terminal-emulator", "-e"), listOf("gnome-terminal", "--"), listOf("konsole", "-e"), listOf("xfce4-terminal", "-e"), listOf("xterm", "-e")).any { t ->
-                runCatching { ProcessBuilder(t + listOf("bash", "-c", "'$path' $args; echo; echo Press Enter to close; read")).start(); true }.getOrDefault(false) }
+                runCatching { ProcessBuilder(t + listOf("bash", "-c", "$sh; echo; echo Press Enter to close; read")).start(); true }.getOrDefault(false) }
         }
         if (!ok) throw IllegalStateException("Could not open a terminal. Open one yourself and run: ${e.command} $args")
     }

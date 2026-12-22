@@ -13,6 +13,7 @@ class Engine(val id: String, val label: String, val command: String, val npmPack
 class EngineInfo(val engine: Engine, val path: String?, val version: String?, val loggedIn: Boolean?)
 
 object Engines {
+    val setup = ToolSetup()
     val all = listOf(
         Engine("claude", "Claude Code", "claude", "@anthropic-ai/claude-code", listOf("auth", "status"), listOf("auth", "login"), "https://claude.com/claude-code"),
         Engine("gemini", "Gemini CLI", "gemini", "@google/gemini-cli", null, emptyList(), "https://github.com/google-gemini/gemini-cli"),
@@ -25,7 +26,7 @@ object Engines {
         val path = System.getenv("PATH").orEmpty().split(File.pathSeparator).filter { it.isNotBlank() }.map { File(it) }
         val extra = listOf("$home/.local/bin", "$home/.npm-global/bin", "$home/.claude/local", "/usr/local/bin", "/opt/homebrew/bin", "/usr/bin", "/snap/bin") +
             (System.getenv("APPDATA")?.let { listOf("$it\\npm") } ?: emptyList()) + (System.getenv("LOCALAPPDATA")?.let { listOf("$it\\Programs\\claude", "$it\\npm") } ?: emptyList())
-        return (path + extra.map { File(it) }).distinct()
+        return (path + extra.map { File(it) } + setup.binDirs()).distinct()
     }
 
     fun find(command: String, dirs: List<File> = defaultDirs()): File? {
@@ -37,7 +38,7 @@ object Engines {
     fun launch(exe: File, args: List<String>): List<String> = if (Os.windows && exe.name.endsWith(".cmd", true)) listOf("cmd", "/c", exe.absolutePath) + args else listOf(exe.absolutePath) + args
 
     private fun quick(cmd: List<String>, seconds: Long = 12): Pair<Int, String>? = runCatching {
-        val p = ProcessBuilder(cmd).redirectErrorStream(true).also { it.environment()["NO_COLOR"] = "1" }.start(); p.outputStream.close()
+        val p = ProcessBuilder(cmd).redirectErrorStream(true).also { it.environment()["NO_COLOR"] = "1"; setup.addToPath(it.environment()) }.start(); p.outputStream.close()
         val out = StringBuilder(); val t = Thread { runCatching { out.append(p.inputStream.bufferedReader().readText()) } }.apply { isDaemon = true; start() }
         if (!p.waitFor(seconds, TimeUnit.SECONDS)) { p.destroyForcibly(); return null }
         t.join(1000); p.exitValue() to out.toString().trim()
