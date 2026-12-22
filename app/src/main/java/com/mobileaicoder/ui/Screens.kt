@@ -41,7 +41,6 @@ private enum class Tab(val label: String) { CHATS("Chats"), CODE("Code"), WEB("W
 @Composable
 fun AppRoot(s: AppState) {
     var tab by remember { mutableStateOf(Tab.CHATS) }
-    val web = remember { WebHolder() }   // web pages stay loaded when you switch tabs
     val snack = remember { SnackbarHostState() }
     LaunchedEffect(s.notice) { s.notice?.let { snack.showSnackbar(it); s.notice = null } }
 
@@ -65,12 +64,15 @@ fun AppRoot(s: AppState) {
             when (tab) {
                 Tab.CHATS -> AgentScreen(s, Session.Kind.CHAT)
                 Tab.CODE -> CodeScreen(s)
-                Tab.WEB -> WebScreen(s, web) { tab = Tab.CHATS }
+                Tab.WEB -> WebScreen(s) { tab = Tab.CHATS }
                 Tab.MORE -> MoreScreen(s) { tab = Tab.CODE }
             }
         }
     }
 
+    s.incomingShare?.let { shared ->
+        AskDialog(shared, com.mobileaicoder.util.PageText.looksLikeUrl(shared), onAsk = { q -> s.askAbout(shared, q); s.incomingShare = null; tab = Tab.CHATS }, onCancel = { s.incomingShare = null })
+    }
     s.crashReport?.let { report ->
         val clip = LocalClipboardManager.current
         val ctx = LocalContext.current
@@ -177,6 +179,7 @@ fun LocalModelCard(s: AppState) {
 @Composable
 private fun SetupCard(s: AppState) {
     val ctx = LocalContext.current
+    val clip = LocalClipboardManager.current
     var kind by remember { mutableStateOf(ProviderKind.GEMINI) }
     var key by remember { mutableStateOf("") }
     var msg by remember { mutableStateOf("") }
@@ -195,7 +198,9 @@ private fun SetupCard(s: AppState) {
         Text(kind.info, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (kind == ProviderKind.LOCAL_PHONE) LocalModelCard(s)
         else {
-            OutlinedButton(onClick = { ctx.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))) }) { Icon(Icons.AutoMirrored.Filled.OpenInNew, null); Spacer(Modifier.width(8.dp)); Text("Get a key — $label") }
+            OutlinedButton(onClick = { openInBrowser(ctx, url) }) { Icon(Icons.AutoMirrored.Filled.OpenInNew, null); Spacer(Modifier.width(8.dp)); Text("Get a key — $label") }
+            val clipText = clip.getText()?.text.orEmpty()
+            if (com.mobileaicoder.providers.KeyCheck.looksLike(kind, clipText) && key != clipText.trim()) Button(onClick = { key = clipText.trim() }, modifier = Modifier.fillMaxWidth()) { Text("Use the key I just copied") }
             OutlinedTextField(key, { key = it }, label = { Text("Paste key here") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             Button(onClick = { busy = true; msg = "Checking…"; s.quickConnect(kind, key) { m, _ -> msg = m; busy = false } }, enabled = key.length > 10 && !busy, modifier = Modifier.fillMaxWidth()) { Text("Connect") }
         }

@@ -280,10 +280,22 @@ class AppState(private val app: Application) {
         }
     }
 
-    /** Puts the text of a web page the user is looking at into a new chat and asks the AI about it. */
-    fun askAboutPage(url: String, pageText: String, question: String = "Summarize this web page and list the key points.") {
+    /** Text or a link that another app shared to this app; the UI asks what to do with it. */
+    var incomingShare by mutableStateOf<String?>(null)
+
+    /** Sends text — or the text of a public web page when [textOrUrl] is a link — to the user's AI in a new chat. */
+    fun askAbout(textOrUrl: String, question: String) {
         if (accounts.isEmpty()) { notice = "Add an AI account first"; return }
-        createChat(); currentChat?.let { send(it, "$question\n\nPage: $url\n\n${pageText.take(10_000)}") }
+        val t = textOrUrl.trim()
+        createChat()
+        val chat = currentChat ?: return
+        if (!com.mobileaicoder.util.PageText.looksLikeUrl(t)) { send(chat, "$question\n\n${t.take(10_000)}"); return }
+        chat.lines += ChatLine(ChatLine.Kind.TOOL, "▸ reading $t"); chat.action = "Reading the page…"
+        scope.launch {
+            val page = withContext(Dispatchers.IO) { runCatching { com.mobileaicoder.util.PageText.fetch(t) }.getOrNull() }
+            if (page.isNullOrBlank() || page.length < 80) send(chat, "$question\n\nPage: $t\n\n(I could not read the text of this page, probably because it needs a login. Tell me what you can from the link and suggest sharing the text.)")
+            else send(chat, "$question\n\nPage: $t\n\n${page.take(10_000)}")
+        }
     }
 
     // ---- git ----

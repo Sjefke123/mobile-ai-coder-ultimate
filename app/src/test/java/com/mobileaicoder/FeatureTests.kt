@@ -228,3 +228,29 @@ class WebAddressTests {
         assertTrue(com.mobileaicoder.ui.normalizeAddress("best pizza near me").startsWith("https://www.google.com/search?q=best"))
     }
 }
+
+class ShareAndKeyTests {
+    @Test fun htmlToText() {
+        val t = com.mobileaicoder.util.PageText.fromHtml("<html><head><title>x</title><style>a{}</style></head><body><h1>Hello &amp; welcome</h1><script>var a=1;</script><p>First<br>second</p></body></html>")
+        assertTrue(t.contains("Hello & welcome")); assertTrue(t.contains("First")); assertFalse(t.contains("var a")); assertFalse(t.contains("<"))
+        assertTrue(com.mobileaicoder.util.PageText.looksLikeUrl("https://a.b/c")); assertFalse(com.mobileaicoder.util.PageText.looksLikeUrl("see https://a.b"))
+    }
+
+    @Test fun fetchesPublicPage() {
+        val server = okhttp3.mockwebserver.MockWebServer().apply { start() }
+        server.enqueue(okhttp3.mockwebserver.MockResponse().setBody("<body><p>Page text here</p></body>"))
+        assertEquals("Page text here", com.mobileaicoder.util.PageText.fetch(server.url("/p").toString()))
+        server.enqueue(okhttp3.mockwebserver.MockResponse().setResponseCode(403))
+        assertThrows(IllegalArgumentException::class.java) { com.mobileaicoder.util.PageText.fetch(server.url("/p").toString()) }
+        server.shutdown()
+    }
+
+    @Test fun recognisesCopiedKeys() {
+        assertTrue(KeyCheck.looksLike(ProviderKind.GEMINI, "AIzaSyA1234567890abcdefghijklmnopqrstuv"))
+        assertFalse(KeyCheck.looksLike(ProviderKind.GEMINI, "sk-ant-api03-abcdefghijklmnopqrstuvwxyz"))
+        assertTrue(KeyCheck.looksLike(ProviderKind.ANTHROPIC, "sk-ant-api03-abcdefghijklmnopqrstuvwxyz"))
+        assertTrue(KeyCheck.looksLike(ProviderKind.OPENAI, "sk-proj-abcdefghijklmnopqrstuvwxyz1234"))
+        assertFalse(KeyCheck.looksLike(ProviderKind.OPENAI, "sk-ant-api03-abcdefghijklmnopqrstuvwxyz"))
+        assertFalse(KeyCheck.looksLike(ProviderKind.OPENAI, "hello world this is not a key at all"))
+    }
+}
