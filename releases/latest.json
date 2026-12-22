@@ -1,7 +1,7 @@
 {
-  "versionCode": 9,
-  "versionName": "0.7.2",
-  "apkUrl": "https://github.com/Sjefke123/mobile-ai-coder-ultimate/raw/main/releases/mobile-ai-coder-v0.7.2.apk",
-  "sha256": "e0763860cebcc9005139cbbf9b14267ae4234c28e61327e5713de21ce142cf2d",
-  "notes": "Fixes the crash when the on-phone model stops or switches, a stable Web tab, safer model downloads."
+  "versionCode": 10,
+  "versionName": "0.8.0",
+  "apkUrl": "https://github.com/Sjefke123/mobile-ai-coder-ultimate/raw/main/releases/mobile-ai-coder-v0.8.0.apk",
+  "sha256": "e3ff049fbaf697aa309d8b4666cea58a7a56b6355b80fabb98c6807c20c25513",
+  "notes": "Chat websites open in your real browser (logins just work), share pages and text to the app, smoother key setup."
 }
