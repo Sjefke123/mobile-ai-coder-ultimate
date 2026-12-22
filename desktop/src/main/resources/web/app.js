@@ -53,6 +53,7 @@ function renderSide() {
     kids.push(h('button', { class: 'ghost', onclick: newProject }, '+ New project'));
     S.projects.forEach(p => kids.push(h('div', { class: 'item' + (cur.code === p ? ' on' : ''), onclick: () => openSession('code', p) }, h('span', {}, p), h('span', { class: 'x', onclick: (e) => { e.stopPropagation(); del('code', p); } }, '✕'))));
   }
+  kids.push(h('button', { class: 'ghost update', onclick: updateButton }, '⟳ Update the app · ' + S.version));
   side.replaceChildren(...kids);
 }
 async function newChat() { const s = await api('/api/session/create', { kind: 'chat' }); cur.chats = s.name; await refresh(); openSession('chat', s.name); }
@@ -224,6 +225,9 @@ async function updateNow() {
     try { await api('/api/state'); if (Date.now() - start > 240000) { clearInterval(t); closeModal(); toast('The update did not work. Check your internet and try again.'); } }
     catch (e) { clearInterval(t); $('#upd').textContent = 'Almost done: the new version opens in a new window. You can close this one.'; window.close(); }
   }, 1500);
+}
+async function updateButton() {
+  try { const r = await api('/api/update/check', {}); await refresh(); if (!r.ok) return toast('Could not check. Is there internet?'); if (r.newer) return updateNow(); toast('You have the newest version ✓'); } catch (e) { toast(e.message); }
 }
 async function checkUpdate() { try { const r = await api('/api/update/check', {}); await refresh(); toast(!r.ok ? 'Could not check. Is there internet?' : r.newer ? 'There is a new version' : 'You have the newest version ✓'); } catch (e) { toast(e.message); } }
 

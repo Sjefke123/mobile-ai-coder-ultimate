@@ -25,6 +25,9 @@
     }
     Expand-Archive $zip (Join-Path $tmp 'new')
     $dir = Join-Path $env:LOCALAPPDATA 'MobileAICoderApp'
+    # a stuck old copy would keep its files locked: stop only programs that run from this app's own folder
+    Get-Process java, javaw -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($dir + '\', [StringComparison]::OrdinalIgnoreCase) } | Stop-Process -Force -ErrorAction SilentlyContinue
+    Start-Sleep 1
     if (Test-Path $dir) { Remove-Item $dir -Recurse -Force }
     Move-Item (Join-Path $tmp 'new/MobileAICoder') $dir
     $java = Join-Path $dir 'runtime\bin\javaw.exe'; $arg = '-jar "' + (Join-Path $dir 'app.jar') + '"'
@@ -33,6 +36,12 @@
       foreach ($place in 'Desktop', 'Programs') {
         $l = $sh.CreateShortcut((Join-Path ([Environment]::GetFolderPath($place)) 'Mobile AI Coder.lnk'))
         $l.TargetPath = $java; $l.Arguments = $arg; $l.WorkingDirectory = $dir; $l.IconLocation = (Join-Path $dir 'icon.ico'); $l.Save()
+      }
+      foreach ($place in 'Desktop', 'Programs') {   # update from outside, also when the app will not open
+        $l = $sh.CreateShortcut((Join-Path ([Environment]::GetFolderPath($place)) 'Update Mobile AI Coder.lnk'))
+        $l.TargetPath = 'powershell.exe'; $l.IconLocation = (Join-Path $dir 'icon.ico')
+        $l.Arguments = '-NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/Sjefke123/mobile-ai-coder-ultimate/main/install.ps1 | iex; Read-Host ''Press Enter to close''"'
+        $l.Save()
       }
       Start-Process $java $arg -WorkingDirectory $dir
     }

@@ -12,7 +12,7 @@ object Os {
 
 /** Opens things with the operating system itself (no AWT needed, so it also works on minimal Linux systems). */
 object Launcher {
-    private fun run(vararg cmd: String) = runCatching { ProcessBuilder(*cmd).redirectErrorStream(true).start(); true }.getOrDefault(false)
+    private fun run(vararg cmd: String) = runCatching { ProcessBuilder(*cmd).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start(); true }.getOrDefault(false)   // never leave output unread: a chatty browser would freeze on a full pipe
 
     /** Chrome-like browsers can show a page as a real app window (no tabs or address bar). */
     fun appBrowser(): String? {
@@ -32,6 +32,10 @@ object Launcher {
     /** Opens the app in its own window. Returns the window's process when the app can watch it, so closing the window closes the app. */
     fun openApp(url: String, parts: WindowParts = WindowParts(), ownWindow: Boolean = false): Process? {
         if (!ownWindow) appBrowser()?.let { b -> if (run(b, "--app=$url", "--window-size=1100,800")) return null }
+        if (!ownWindow && !parts.ready() && openLink(url)) {   // show something at once; the own window is fetched for next time
+            Thread { runCatching { parts.fetch {} } }.apply { isDaemon = true; start() }
+            return null
+        }
         if (!parts.ready()) runCatching { parts.fetch { println(it) } }.onFailure { println("Own window not available: ${it.message}") }
         parts.open(url)?.let { return it }
         openLink(url); return null

@@ -27,6 +27,8 @@ main() {
     ditto -x -k "$tmp/$file" "$tmp/new"; mkdir -p "$HOME/Applications"; dir="$HOME/Applications/Mobile AI Coder.app"
     rm -rf "$dir"; mv "$tmp/new/Mobile AI Coder.app" "$dir"
     "$dir/Contents/Resources/runtime/bin/java" -jar "$dir/Contents/Resources/app.jar" --prepare-window || true
+    printf '#!/bin/bash\ncurl -fsSL https://raw.githubusercontent.com/Sjefke123/mobile-ai-coder-ultimate/main/install.sh | bash\n' > "$HOME/Applications/Update Mobile AI Coder.command"
+    chmod +x "$HOME/Applications/Update Mobile AI Coder.command"
     echo "3/3  Done! It is in Applications in your home folder. Opening it now."
     [ -n "${MAC_NO_START:-}" ] || open "$dir"
   else

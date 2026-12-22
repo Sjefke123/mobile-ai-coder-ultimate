@@ -1,4 +1,4 @@
-ffad6b4b1b1897e18570cbcc8f13f25f11e75b21ee467814b84ffe02d8661bad  mobile-ai-coder-linux-x64.tar.gz
-7915a83c1ceb1f0c2a9b8bd0a374bf4c12af4e138fa21fe5cde8546f7a510333  mobile-ai-coder-mac-arm64.zip
-49f17e84fc7cd43fd9baa02c42e843fc30f52d01a6df94f1a21561241a20c7f3  mobile-ai-coder-mac-x64.zip
-7060292aca47b9c82a6f1a03097375697135b7644830d6452ed86093828b64dc  mobile-ai-coder-win-x64.zip
+48e8c8c70d9329533b1d40014b383ee05cc47b314a4a5423e8303cf6bea1b1a2  mobile-ai-coder-linux-x64.tar.gz
+3813cef0a0154f0c1932f466197972ffa50d2467d92605006b8c86c6c354a9af  mobile-ai-coder-mac-arm64.zip
+6f8213b5668dc309dd4d59ade173e96e8b1b0fb130897fe75036ab61dda03f68  mobile-ai-coder-mac-x64.zip
+a201e1620eb391032b9dbae733f4feb4d74f24fc553c9304c405eda1c934f981  mobile-ai-coder-win-x64.zip

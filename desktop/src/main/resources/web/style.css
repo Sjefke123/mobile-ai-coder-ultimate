@@ -58,3 +58,4 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
 a { color: var(--accent); }
 #engines { display: flex; flex-direction: column; gap: 12px; }
 #localai { display: flex; flex-direction: column; gap: 12px; }
+#side .update { margin-top: auto; flex-shrink: 0; }

@@ -37,6 +37,13 @@ S
 # Adds the app to your start menu (only for your user; no admin rights needed).
 D=$(dirname "$(readlink -f "$0")"); A="${XDG_DATA_HOME:-$HOME/.local/share}/applications"; mkdir -p "$A"
 printf '[Desktop Entry]\nType=Application\nName=Mobile AI Coder\nExec="%s/mobile-ai-coder"\nIcon=%s/icon.png\nCategories=Development;\n' "$D" "$D" > "$A/mobile-ai-coder.desktop"
+cat > "$D/update.sh" <<'U'
+#!/bin/bash
+curl -fsSL https://raw.githubusercontent.com/Sjefke123/mobile-ai-coder-ultimate/main/install.sh | bash
+echo; read -r -p "Press Enter to close."
+U
+chmod +x "$D/update.sh"
+printf '[Desktop Entry]\nType=Application\nName=Update Mobile AI Coder\nExec="%s/update.sh"\nIcon=%s/icon.png\nTerminal=true\nCategories=Development;\n' "$D" "$D" > "$A/mobile-ai-coder-update.desktop"
 echo "Added to your menu. Keep this folder where it is."
 S
       chmod +x "$w/MobileAICoder/mobile-ai-coder" "$w/MobileAICoder/add-to-menu.sh" ;;
