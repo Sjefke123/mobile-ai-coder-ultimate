@@ -19,10 +19,12 @@ Windows (press Windows+R, paste, Enter):
 powershell -c "irm https://raw.githubusercontent.com/Sjefke123/mobile-ai-coder-ultimate/main/install.ps1 | iex"
 ```
 
-The same line updates the app later. More about the computer version: [Desktop](#desktop).
+Later the app updates itself with one button (More → Check for updates). More about the computer version: [Desktop](#desktop).
 
-**Download (Android):** [mobile-ai-coder-v0.9.11.apk](https://github.com/Sjefke123/mobile-ai-coder-ultimate/raw/main/releases/mobile-ai-coder-v0.9.11.apk) — open it on your phone and allow "install unknown apps". (Debug-signed build.)
+**Download (Android):** [mobile-ai-coder-v0.9.12.apk](https://github.com/Sjefke123/mobile-ai-coder-ultimate/raw/main/releases/mobile-ai-coder-v0.9.12.apk) — open it on your phone and allow "install unknown apps". (Debug-signed build.)
 
+> **v0.9.12:** fixes the browser login: empty “just in case” requests from the browser no longer end it before you are logged in.
+>
 > **v0.9.11:** Chats show only your messages and the answers; the dark technical lines (which AI, fallbacks, team notes) are gone from Chats and live in the activity log (Options → “What did the AI do?”); errors have a calm red tint instead of black.
 >
 > **v0.9.10:** the choice of which AI answers is now computed in one tested place (`Router.chain`) used for sending; every error names the AI that failed and what was tried (“local: No credit … (tried or → local)”); the activity log starts each message with “Will try: …”; a stale chosen AI is forgotten instead of blocking fallback.
@@ -113,10 +115,12 @@ The computer version (Windows 10/11, macOS 11+, Linux x64) uses the same AI core
 - **Mac:** download for [Apple chip](https://github.com/Sjefke123/mobile-ai-coder-ultimate/raw/main/releases/desktop/mobile-ai-coder-mac-arm64.zip) or [Intel chip](https://github.com/Sjefke123/mobile-ai-coder-ultimate/raw/main/releases/desktop/mobile-ai-coder-mac-x64.zip), open the ZIP, then open the app. It is not signed by Apple, so macOS blocks it the first time; you decide in *System Settings → Privacy & Security* whether to open it.
 - **Linux:** [download](https://github.com/Sjefke123/mobile-ai-coder-ultimate/raw/main/releases/desktop/mobile-ai-coder-linux-x64.tar.gz), unpack, run `./mobile-ai-coder`. `./add-to-menu.sh` adds it to the start menu.
 
-What it does: **Chats**; **Code** projects with the built-in agent, or with the official **Claude Code** or **Gemini CLI** (Login → Code engines → **Install everything**; it also gets Node.js if needed, all in `~/.mobileaicoder`; you log in inside the official tool); **Create** for photos (OpenAI or Gemini key) and films (Google Veo, Gemini key with billing), with download. Files are in `MobileAICoder` in your home folder.
+What it does: **Chats**; **Code** projects with the built-in agent, or with the official **Claude Code** or **Gemini CLI** (Login → Code engines → **Install everything**; it also gets Node.js if needed, all in `~/.mobileaicoder`; you log in with the tool’s own login page; Gemini CLI uses your Google Gemini key); **Create** for photos (OpenAI or Gemini key) and films (Google Veo, Gemini key with billing), with download. Files are in `MobileAICoder` in your home folder.
 
 Status: the Linux package was tested from start to finish with a stand-in AI. The Linux installer was tested for real; the Windows installer ran in PowerShell on Linux (without the shortcuts). The Windows and Mac apps were not started on a real Windows PC or Mac yet. Claude Code/Gemini runs, photos and films were tested against stand-ins, not the real paid services.
 
-Known limits: Claude Code and Gemini CLI cannot ask for approval inside this app, so they may edit files, but commands that would need approval are refused; with auto-edit off they only plan. API keys are stored in `~/.mobileaicoder/config.json` (not encrypted). New versions are announced in the app but downloaded by hand. No on-device AI, ADB, personas or Team yet; use Ollama or LM Studio for local AI.
+The app has its own window: through Edge/Chrome/Brave when present, otherwise with OpenJFX, which is fetched once (about 40 MB) from Maven Central.
+
+Known limits: Claude Code and Gemini CLI cannot ask for approval inside this app, so they may edit files, but commands that would need approval are refused; with auto-edit off they only plan. API keys are stored in `~/.mobileaicoder/config.json` (not encrypted). No on-device AI, ADB, personas or Team yet; use Ollama or LM Studio for local AI.
 
 Build: `./gradlew :desktop:shadowJar`, then `desktop/package/build-packages.sh`.

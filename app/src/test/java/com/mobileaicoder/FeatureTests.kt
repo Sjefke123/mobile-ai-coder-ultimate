@@ -322,6 +322,17 @@ class LoginTests {
         assertTrue(url.startsWith("https://openrouter.ai/auth?callback_url=http%3A%2F%2Flocalhost%3A1234%2Fcallback") && url.contains("code_challenge=${p.challenge}") && url.contains("S256"))
     }
 
+    @Test fun emptyAndIconRequestsDoNotEndTheLogin() {
+        com.mobileaicoder.auth.OpenRouterAuth.CallbackServer().use { cb ->
+            val port = java.net.URI(cb.url).port; var got: String? = null
+            val t = Thread { got = cb.awaitCode(10_000) }.apply { start() }
+            java.net.Socket("127.0.0.1", port).close()                                              // browser "just in case" connection
+            val idle = java.net.Socket("127.0.0.1", port)                                           // one that stays open without asking anything
+            fun ask(path: String) = java.net.Socket("127.0.0.1", port).use { it.getOutputStream().write("GET $path HTTP/1.1\r\n\r\n".toByteArray()); it.getInputStream().bufferedReader().readLine() }
+            assertTrue(ask("/favicon.ico").contains("404")); assertTrue(ask("/callback?code=abc%2F1").contains("200"))
+            t.join(10_000); idle.close(); assertEquals("abc/1", got)
+        }
+    }
     @Test fun browserRedirectIsCaughtAndCodeIsExchanged() {
         com.mobileaicoder.auth.OpenRouterAuth.CallbackServer().use { cb ->
             val port = java.net.URI(cb.url).port

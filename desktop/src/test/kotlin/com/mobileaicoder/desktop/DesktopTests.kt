@@ -15,6 +15,7 @@ class DesktopTests {
     @get:Rule val tmp = TemporaryFolder()
     private lateinit var state: DState
     private lateinit var server: DServer
+    private val opened = java.util.concurrent.CopyOnWriteArrayList<String>()
     private var cookie = ""
     private val script = ArrayDeque<AiReply>()
 
@@ -24,7 +25,7 @@ class DesktopTests {
 
     @Before fun start() {
         state = DState(tmp.newFolder("data"), tmp.newFolder("home"), providerFor = { fake })
-        server = DServer(state, token = "tok123", onQuit = {})
+        server = DServer(state, token = "tok123", openLink = { opened += it; true }, onQuit = {})
         cookie = "mac=tok123"
     }
     @After fun stop() { server.stop() }
@@ -241,5 +242,47 @@ echo '{"type":"result","is_error":false,"result":"done"}'
         val s = ToolSetup(tmp.newFolder("empty")); val seen = mutableListOf<String>()
         Engines.all.forEach { e -> s.install(e, emptyList()) { seen += it }; assertNotNull(Engines.find(e.command, s.binDirs())) }
         assertTrue(java.io.File(s.nodeDir, "bin/node").isFile); assertTrue(seen.toString(), seen.any { it.contains("100%") })
+    }
+
+    private fun loginOf(body: String): Pair<DState, java.io.File> { val d = fakeTool("claude", body); return engineState(d) to d }
+    private fun until(what: String, test: () -> Boolean) { repeat(200) { if (test()) return; Thread.sleep(25) }; fail(what) }
+    private val loginClaude = """
+F="${'$'}(dirname "${'$'}0")/loggedin"
+if [ "${'$'}2" = "status" ]; then if [ -f "${'$'}F" ]; then echo '{ "loggedIn": true }'; else echo '{ "loggedIn": false }'; exit 1; fi; exit 0; fi
+if [ "${'$'}2" = "login" ]; then echo "Opening browser"; echo "https://claude.ai/oauth/authorize?x=1"; printf "Paste code here if prompted > "; read C; [ "${'$'}C" = "good" ] && touch "${'$'}F" && exit 0; echo "Invalid code"; exit 1; fi
+echo 2.1.0
+"""
+    @Test fun claudeLoginHappensInTheAppAndShowsTheResult() {
+        org.junit.Assume.assumeFalse(Os.windows)
+        val (st, _) = loginOf(loginClaude); assertFalse(st.engineReady(st.engines().first()))
+        st.loginEngine("claude"); until("no link") { st.engineLogin!!.url != null }
+        assertEquals("https://claude.ai/oauth/authorize?x=1", st.engineLogin!!.url); assertEquals("waiting", st.engineLogin!!.state)
+        st.engineLogin!!.code("wrong"); until("no failure") { st.engineLogin!!.state == "failed" }; assertTrue(st.engineLogin!!.message, st.engineLogin!!.message.contains("Invalid code"))
+        st.loginEngine("claude"); st.engineLogin!!.code("good"); until("not logged in") { st.engineLogin!!.state == "ok" }
+        assertTrue(st.engineReady(st.engines().first()))
+        st.loginEngine("claude"); val first = st.engineLogin!!; st.loginEngine("claude"); assertEquals("cancelled", first.state); st.close()   // trying again is always possible
+    }
+    @Test fun geminiUsesTheGoogleKeyOfTheUser() {
+        org.junit.Assume.assumeFalse(Os.windows)
+        val st = engineState(fakeTool("gemini", "cat >/dev/null; echo key=${'$'}GEMINI_API_KEY")); val s = st.create("code", "gk"); st.setEngine(s, "gemini")
+        st.addWithoutCheck(Account("", "G", ProviderKind.GEMINI, "https://x", "m", "google-1"))
+        assertTrue(st.engineReady(st.engines().last())); st.send(s, "hi"); waitDone(s); assertEquals("key=google-1", s.lines.first { it.kind == "ai" }.text)
+    }
+    @Test fun browserLoginCanBeRetriedAndOnlyWebLinksOpen() {
+        assertEquals(200, call("POST", "/api/login/openrouter", obj()).first); assertEquals(200, call("POST", "/api/login/openrouter", obj()).first)   // no "already waiting"
+        assertEquals(2, opened.size); Thread.sleep(200); assertTrue(call("GET", "/api/state").second!!.jsonObject["loginBusy"]!!.jsonPrimitive.boolean)
+        assertEquals(400, call("POST", "/api/open", obj("url" to "file:///etc/passwd")).first); assertEquals(400, call("POST", "/api/open", obj("url" to "http://evil.example")).first)
+        assertEquals(200, call("POST", "/api/open", obj("url" to "https://nodejs.org")).first); assertEquals("https://nodejs.org", opened.last())
+    }
+    @Test fun downloadsNeverReplaceAFile() {
+        state.media.dir.mkdirs(); java.io.File(state.media.dir, "a.png").writeText("new"); val dl = tmp.newFolder("Downloads"); java.io.File(dl, "a.png").writeText("mine")
+        assertEquals("a (2).png", state.media.saveToDownloads("a.png", dl).name); assertEquals("mine", java.io.File(dl, "a.png").readText())
+    }
+    @Test fun updateRunsTheOfficialInstallerAndDamagedWindowPartsAreRefused() {
+        assertTrue(Updates.command(false).last().contains("mobile-ai-coder-ultimate/main/install.sh")); assertTrue(Updates.command(true).last().contains("install.ps1"))
+        val m = okhttp3.mockwebserver.MockWebServer(); m.start(); m.enqueue(okhttp3.mockwebserver.MockResponse().setBody("bad"))
+        val c = WindowParts.classifier() ?: return
+        val w = WindowParts(tmp.newFolder("w"), m.url("/m").toString(), "${"0".repeat(64)}  javafx-base-21.0.5-$c.jar")
+        assertTrue(runCatching { w.fetch() }.exceptionOrNull()!!.message!!.contains("damaged")); assertFalse(w.ready()); m.shutdown()
     }
 }

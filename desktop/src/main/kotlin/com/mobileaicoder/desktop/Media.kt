@@ -119,6 +119,17 @@ class MediaStudio(val dir: File, private val scope: CoroutineScope, private val 
     fun stop(id: String) { jobs.firstOrNull { it.id == id }?.job?.cancel() }
     fun files(): List<File> = dir.listFiles()?.filter { it.isFile && type(it.name) != null }?.sortedByDescending { it.name }?.take(200) ?: emptyList()
     fun type(name: String): String? = when (name.substringAfterLast('.').lowercase()) { "png" -> "image/png"; "jpg" -> "image/jpeg"; "webp" -> "image/webp"; "mp4" -> "video/mp4"; else -> null }
+    /** Copies a photo or film to the user's Downloads folder; never replaces a file that is already there. */
+    fun saveToDownloads(name: String, target: File = downloads()): File {
+        val src = file(name); target.mkdirs(); var f = File(target, src.name); var n = 2
+        while (f.exists()) f = File(target, "${src.nameWithoutExtension} ($n).${src.extension}").also { n++ }
+        return src.copyTo(f)
+    }
+    private fun downloads(): File {
+        val home = File(System.getProperty("user.home"))
+        val xdg = if (Os.windows || Os.mac) null else runCatching { ProcessBuilder("xdg-user-dir", "DOWNLOAD").start().inputStream.bufferedReader().readText().trim() }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { File(it) }?.takeIf { it.isDirectory && it != home }
+        return xdg ?: File(home, "Downloads")
+    }
     /** Only files that are really in the media folder; no paths. */
     fun file(name: String): File { val f = files().firstOrNull { it.name == name }; require(f != null) { "No such file" }; return f }
 }

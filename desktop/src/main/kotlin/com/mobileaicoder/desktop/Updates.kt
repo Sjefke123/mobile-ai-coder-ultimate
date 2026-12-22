@@ -15,20 +15,29 @@ object Version {
     }
 }
 
-/** Tells the user when a newer version exists. It only shows a message with the download page; it never replaces files by itself. */
+/** Looks for a newer version. The user starts the update with one button; the normal installer then replaces the app and opens it again. */
 object Updates {
-    const val MANIFEST = "https://raw.githubusercontent.com/Sjefke123/mobile-ai-coder-ultimate/main/releases/desktop.json"
+    private const val RAW = "https://raw.githubusercontent.com/Sjefke123/mobile-ai-coder-ultimate/main"
+    const val MANIFEST = "$RAW/releases/desktop.json"
     const val PAGE = "https://github.com/Sjefke123/mobile-ai-coder-ultimate#desktop"
 
-    fun check(state: DState, url: String = MANIFEST) {
-        runCatching {
-            val client = com.mobileaicoder.util.Net.client()
-            client.newCall(Request.Builder().url(url).build()).execute().use { r ->
-                if (!r.isSuccessful) return
-                val o = Json.parseToJsonElement(r.body!!.string()).jsonObject
-                val v = o["version"]!!.jsonPrimitive.content
-                if (Version.isNewer(v, Version.current)) state.updateInfo = v to (o["notes"]?.jsonPrimitive?.content ?: "")
-            }
+    /** True when the check itself worked. */
+    fun check(state: DState, url: String = MANIFEST): Boolean = runCatching {
+        com.mobileaicoder.util.Net.client().newCall(Request.Builder().url(url).build()).execute().use { r ->
+            if (!r.isSuccessful) return false
+            val o = Json.parseToJsonElement(r.body!!.string()).jsonObject; val v = o["version"]!!.jsonPrimitive.content
+            state.updateInfo = if (Version.isNewer(v, Version.current)) v to (o["notes"]?.jsonPrimitive?.content ?: "") else null
         }
+        true
+    }.getOrDefault(false)
+
+    fun command(windows: Boolean = Os.windows): List<String> =
+        if (windows) listOf("powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", "irm $RAW/install.ps1 | iex")
+        else listOf("bash", "-c", "set -o pipefail; curl -fsSL $RAW/install.sh | bash")
+
+    /** The installer runs on its own and closes this app when the download is complete, so a failed download changes nothing. */
+    fun start(cmd: List<String> = command()) {
+        val log = java.io.File(System.getProperty("user.home"), ".mobileaicoder/update.log").also { it.parentFile.mkdirs() }
+        ProcessBuilder(cmd).redirectErrorStream(true).redirectOutput(log).redirectInput(ProcessBuilder.Redirect.from(java.io.File(if (Os.windows) "NUL" else "/dev/null"))).start()
     }
 }

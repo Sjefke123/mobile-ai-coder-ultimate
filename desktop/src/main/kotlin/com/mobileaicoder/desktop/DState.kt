@@ -80,6 +80,7 @@ class DState(
         val saved = a.copy(id = UUID.randomUUID().toString())
         save(config.copy(accounts = config.accounts + saved, activeId = saved.id)); return saved
     }
+    fun removeWhere(test: (Account) -> Boolean) { config.accounts.filter(test).forEach { removeAccount(it.id) } }
     fun addWithoutCheck(a: Account): Account { val saved = a.copy(id = UUID.randomUUID().toString()); save(config.copy(accounts = config.accounts + saved, activeId = saved.id)); return saved }
     fun removeAccount(id: String) = save(config.copy(accounts = config.accounts.filter { it.id != id }, activeId = config.activeId?.takeIf { it != id } ?: config.accounts.firstOrNull { it.id != id }?.id))
 
@@ -190,6 +191,7 @@ class DState(
             try {
                 val pb = ProcessBuilder(cmd).directory(s.dir).redirectErrorStream(false)
                 pb.environment()["NO_COLOR"] = "1"; Engines.setup.addToPath(pb.environment())
+                if (e.id == "gemini") geminiKey()?.let { pb.environment()["GEMINI_API_KEY"] = it }   // the user's own Google key, only for Google's own tool
                 val p = pb.start(); s.process = p
                 val errText = StringBuilder()
                 Thread { runCatching { p.errorStream.bufferedReader().forEachLine { if (errText.length < 4000) errText.appendLine(it) } } }.apply { isDaemon = true; name = "bg-engine-err"; start() }
@@ -232,23 +234,17 @@ class DState(
     }
     fun installing() = installLog.values.any { it != "done" && !it.startsWith("failed") }
 
-    /** Opens a terminal window where the official tool asks the user to log in itself. */
-    fun loginEngine(id: String) {
+    @Volatile var engineLogin: EngineLogin? = null
+    /** Starts the official tool's own login; the page follows it with engineLogin. */
+    @Synchronized fun loginEngine(id: String) {
         val e = Engines.byId(id) ?: throw IllegalArgumentException("Unknown engine")
-        val exe = Engines.find(e.command, engineDirs ?: Engines.defaultSearch()) ?: throw IllegalStateException("${e.label} is not installed yet.")
-        val path = exe.absolutePath; require(Regex("[A-Za-z0-9 _./\\:()~-]+").matches(path)) { "Unusual install path; log in by running ${e.command} in a terminal." }
-        val args = e.loginArgs.joinToString(" ")
-        val own = Engines.setup.binDirs().joinToString(":") { it.path }
-        require(Os.windows || Regex("[A-Za-z0-9 _./:()~-]+").matches(own)) { "Unusual folder name; log in by running ${e.command} in a terminal." }
-        val sh = "PATH='$own':${'$'}PATH '$path' $args"   // so the terminal also finds our own Node.js
-        val ok = when {
-            Os.windows -> runCatching { ProcessBuilder("cmd", "/c", "start", "\"${e.label}\"", "cmd", "/k", "\"$path\" $args").also { Engines.setup.addToPath(it.environment()) }.start(); true }.getOrDefault(false)
-            Os.mac -> runCatching { ProcessBuilder("osascript", "-e", "tell application \"Terminal\" to do script \"$sh\"", "-e", "tell application \"Terminal\" to activate").start(); true }.getOrDefault(false)
-            else -> listOf(listOf("x-terminal-emulator", "-e"), listOf("gnome-terminal", "--"), listOf("konsole", "-e"), listOf("xfce4-terminal", "-e"), listOf("xterm", "-e")).any { t ->
-                runCatching { ProcessBuilder(t + listOf("bash", "-c", "$sh; echo; echo Press Enter to close; read")).start(); true }.getOrDefault(false) }
-        }
-        if (!ok) throw IllegalStateException("Could not open a terminal. Open one yourself and run: ${e.command} $args")
+        require(e.loginArgs.isNotEmpty()) { "${e.label} uses your Google Gemini key. Add it below under Google Gemini." }
+        val dirs = engineDirs ?: Engines.defaultSearch()
+        val exe = Engines.find(e.command, dirs) ?: throw IllegalStateException("${e.label} is not installed yet.")
+        engineLogin?.cancel(); engineLogin = EngineLogin(id, Engines.launch(exe, e.loginArgs)) { Engines.inspect(e, dirs).loggedIn == true }
     }
+    private fun geminiKey() = config.accounts.firstOrNull { it.kind == ProviderKind.GEMINI && it.apiKey.isNotBlank() }?.apiKey
+    fun engineReady(i: EngineInfo): Boolean = i.path != null && (i.loggedIn ?: (geminiKey() != null || System.getenv("GEMINI_API_KEY") != null || File(System.getProperty("user.home"), ".gemini/oauth_creds.json").isFile))
 
     // ---------- websites made by the AI ----------
     private val sites = HashMap<String, com.mobileaicoder.share.LocalWebServer>()
@@ -261,5 +257,5 @@ class DState(
         dirFor("code", project).let { d -> d.walkTopDown().onEnter { it.name != ".git" && it.name != ".mobileaicoder" }.filter { it.isFile }.take(500).map { it.relativeTo(d).path.replace(File.separatorChar, '/') to it.length() }.toList() }
     fun readProjectFile(project: String, path: String): String = Workspace(dirFor("code", project)).read(path, 200_000)
     fun folderOf(kind: String, name: String): File = dirFor(kind, name).also { it.mkdirs() }
-    fun close() { scope.cancel(); sites.values.forEach { it.close() } }
+    fun close() { engineLogin?.cancel(); scope.cancel(); sites.values.forEach { it.close() } }
 }

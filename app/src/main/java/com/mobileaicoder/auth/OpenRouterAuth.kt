@@ -45,21 +45,30 @@ object OpenRouterAuth {
 
     /** A tiny web server on this phone (127.0.0.1) that catches the redirect after the browser login and reads `?code=`. */
     class CallbackServer : java.io.Closeable {
-        private val server = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
+        private val server = ServerSocket(0, 20, InetAddress.getByName("127.0.0.1"))
         val url: String get() = "http://localhost:${server.localPort}/callback"
 
-        /** Blocks until the browser comes back (or the time is up). Returns the code, or null on timeout. */
+        /**
+         * Blocks until the browser comes back (or the time is up). Returns the code, or null on timeout, refusal or close().
+         * Browsers also open empty "just in case" connections and ask for icons; those are answered and ignored, they must not end the login.
+         */
         fun awaitCode(timeoutMs: Int = 300_000): String? {
-            server.soTimeout = timeoutMs
-            return try {
-                server.accept().use { s ->
-                    val line = s.getInputStream().bufferedReader().readLine().orEmpty()          // GET /callback?code=xyz HTTP/1.1
-                    val code = Regex("[?&]code=([^&\\s]+)").find(line)?.groupValues?.get(1)?.let { URLDecoder.decode(it, "UTF-8") }
-                    val page = if (code != null) "<h2>Logged in ✓</h2><p>You can close this tab and go back to Mobile AI Coder.</p>" else "<h2>Login did not finish</h2><p>Go back to the app and try again.</p>"
-                    s.getOutputStream().apply { write("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n<html><body style=\"font-family:sans-serif;padding:24px\">$page</body></html>".toByteArray()); flush() }
-                    code
-                }
-            } catch (e: java.net.SocketTimeoutException) { null } catch (e: java.net.SocketException) { null }
+            val end = System.currentTimeMillis() + timeoutMs
+            while (true) {
+                val left = end - System.currentTimeMillis(); if (left <= 0) return null
+                val s = try { server.soTimeout = left.toInt().coerceAtLeast(1); server.accept() } catch (e: java.io.IOException) { return null }
+                val line = try { s.soTimeout = 1500; s.getInputStream().bufferedReader().readLine().orEmpty() } catch (e: java.io.IOException) { "" }   // GET /callback?code=xyz HTTP/1.1
+                val callback = line.startsWith("GET /callback")
+                val code = if (callback) Regex("[?&]code=([^&\\s]+)").find(line)?.groupValues?.get(1)?.let { URLDecoder.decode(it, "UTF-8") } else null
+                val page = if (code != null) "<h2>Logged in ✓</h2><p>You can close this tab and go back to Mobile AI Coder.</p>" else "<h2>Login did not finish</h2><p>Go back to the app and try again.</p>"
+                try {
+                    if (line.isNotEmpty()) s.getOutputStream().apply {
+                        write((if (callback) "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n<html><body style=\"font-family:sans-serif;padding:24px\">$page</body></html>" else "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").toByteArray()); flush()
+                    }
+                } catch (_: java.io.IOException) { } finally { runCatching { s.close() } }
+                if (code != null) return code
+                if (callback && Regex("[?&]error=").containsMatchIn(line)) return null
+            }
         }
         override fun close() { runCatching { server.close() } }
     }

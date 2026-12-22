@@ -18,13 +18,14 @@ import kotlin.system.exitProcess
  * The local web server behind the desktop app. It listens on 127.0.0.1 only, and every request needs the secret token that was given to
  * the app window at start (cookie), the right Host header (blocks DNS-rebinding), and JSON for every change (blocks form posts from other sites).
  */
-class DServer(private val state: DState, val token: String = newToken(), port: Int = 0, private val onQuit: () -> Unit = { exitProcess(0) }) {
+class DServer(private val state: DState, val token: String = newToken(), port: Int = 0, private val openLink: (String) -> Boolean = Launcher::openLink, private val onQuit: () -> Unit = { exitProcess(0) }) {
     private val server = HttpServer.create(InetSocketAddress(InetAddress.getByName("127.0.0.1"), port), 0)
     val port: Int get() = server.address.port
     val url: String get() = "http://127.0.0.1:$port/?t=$token"
     @Volatile var lastRequest = System.currentTimeMillis(); private set
-    private var loginStatus = ""
-    private var loginBusy = false
+    @Volatile private var loginStatus = ""
+    @Volatile private var loginBusy = false
+    @Volatile private var loginServer: OpenRouterAuth.CallbackServer? = null
 
     init {
         server.createContext("/") { ex -> try { handle(ex) } catch (e: Throwable) { runCatching { send(ex, 500, "text/plain", "Error: ${e.message}".toByteArray()) } } finally { ex.close() } }
@@ -98,19 +99,28 @@ class DServer(private val state: DState, val token: String = newToken(), port: I
             "POST /api/active" -> { state.setActive(body(ex).str("id")); json(ex, buildJsonObject { put("ok", true) }) }
             "POST /api/settings" -> { body(ex)["autoEdit"]?.jsonPrimitive?.booleanOrNull?.let { state.setAutoEdit(it) }; json(ex, buildJsonObject { put("ok", true) }) }
             "POST /api/login/openrouter" -> {
-                check(!loginBusy) { "A login is already waiting" }
-                val pkce = OpenRouterAuth.newPkce(); val cb = OpenRouterAuth.CallbackServer()
-                loginBusy = true; loginStatus = "Log in in the new browser tab, then come back here…"
+                loginServer?.close()   // a new try replaces an old one that was left open
+                val pkce = OpenRouterAuth.newPkce(); val cb = OpenRouterAuth.CallbackServer(); loginServer = cb
+                loginBusy = true; loginStatus = "Log in in your browser. This screen changes by itself."
                 Thread({
+                    var result: String? = null
                     try {
                         val code = cb.awaitCode()
-                        if (code == null) loginStatus = "Login was not finished. Try again."
+                        if (code == null) result = "Login was not finished. Try again."
                         else { val key = OpenRouterAuth.exchange(code, pkce); val k = ProviderKind.OPENROUTER
-                            state.addWithoutCheck(Account("", "OpenRouter (logged in)", k, k.defaultBaseUrl, k.defaultModel, key, Tier.STRONG)); loginStatus = "Logged in ✓" }
-                    } catch (e: Exception) { loginStatus = "Login failed: " + com.mobileaicoder.util.Net.explain(e.message) } finally { loginBusy = false; cb.close() }
+                            state.removeWhere { it.kind == k && it.label == "OpenRouter (logged in)" }
+                            state.addWithoutCheck(Account("", "OpenRouter (logged in)", k, k.defaultBaseUrl, k.defaultModel, key, Tier.STRONG)); result = "Logged in ✓" }
+                    } catch (e: Exception) { result = "Login failed: " + com.mobileaicoder.util.Net.explain(e.message) } finally { cb.close(); if (loginServer === cb) { loginStatus = result.orEmpty(); loginBusy = false } }
                 }, "desktop-login").apply { isDaemon = true; start() }
-                json(ex, buildJsonObject { put("url", OpenRouterAuth.loginUrl(cb.url, pkce)) })
+                val link = OpenRouterAuth.loginUrl(cb.url, pkce); json(ex, buildJsonObject { put("url", link); put("opened", openLink(link)) })
             }
+            "POST /api/open" -> { val u = java.net.URI(body(ex).str("url").orEmpty()); require(u.scheme == "https" || (u.scheme == "http" && u.host in setOf("localhost", "127.0.0.1"))) { "Not a web address" }; json(ex, buildJsonObject { put("opened", openLink(u.toString())) }) }
+            "POST /api/update" -> { Updates.start(); json(ex, buildJsonObject { put("ok", true) }) }
+            "POST /api/update/check" -> { val ok = Updates.check(state); json(ex, buildJsonObject { put("ok", ok); put("newer", state.updateInfo != null) }) }
+            "POST /api/media/save" -> { val f = state.media.saveToDownloads(body(ex).str("name").orEmpty()); json(ex, buildJsonObject { put("path", f.path) }) }
+            "GET /api/engine/login" -> json(ex, state.engineLogin?.let { l -> buildJsonObject { put("id", l.engineId); put("url", l.url); put("state", l.state); put("message", l.message) } } ?: buildJsonObject { put("state", "none") })
+            "POST /api/engine/login/code" -> { state.engineLogin?.code(body(ex).str("code").orEmpty()); json(ex, buildJsonObject { put("ok", true) }) }
+            "POST /api/engine/login/cancel" -> { state.engineLogin?.cancel(); json(ex, buildJsonObject { put("ok", true) }) }
             "POST /api/session/create" -> { val b = body(ex); val s = state.create(b.str("kind") ?: "chat", b.str("name")); json(ex, sessionJson(s)) }
             "GET /api/session" -> json(ex, sessionJson(state.session(q["kind"] ?: "chat", q["name"] ?: error("name missing"))))
             "POST /api/session/send" -> { val b = body(ex); val s = sessionOf(b); if (b.str("account") != null || b.str("model") != null) state.choose(s, b.str("account"), b.str("model")); state.send(s, b.str("text").orEmpty()); json(ex, buildJsonObject { put("ok", true) }) }
@@ -130,8 +140,8 @@ class DServer(private val state: DState, val token: String = newToken(), port: I
             "POST /api/media/stop" -> { state.media.stop(body(ex).str("id").orEmpty()); json(ex, buildJsonObject { put("ok", true) }) }
             "POST /api/media/folder" -> { state.media.dir.mkdirs(); Launcher.openFolder(state.media.dir); json(ex, buildJsonObject { put("path", state.media.dir.path) }) }
             "GET /api/media/file" -> { val f = state.media.file(q["name"].orEmpty()); send(ex, 200, state.media.type(f.name)!!, f.readBytes(), if (q["download"] == "1") mapOf("Content-Disposition" to "attachment; filename=\"${f.name}\"") else emptyMap()) }
-            "GET /api/engines" -> json(ex, buildJsonArray { state.engines().forEach { i -> addJsonObject { put("id", i.engine.id); put("label", i.engine.label); put("installed", i.path != null); put("version", i.version); put("loggedIn", i.loggedIn?.let { v -> JsonPrimitive(v) } ?: JsonNull)
-                put("site", i.engine.site); put("install", state.installLog[i.engine.id]); put("npm", "npm install -g ${i.engine.npmPackage}"); put("canCheckLogin", i.engine.authArgs != null) } } })
+            "GET /api/engines" -> json(ex, buildJsonArray { state.engines().forEach { i -> addJsonObject { put("id", i.engine.id); put("label", i.engine.label); put("installed", i.path != null); put("version", i.version); put("loggedIn", state.engineReady(i))
+                put("site", i.engine.site); put("install", state.installLog[i.engine.id]); put("npm", "npm install -g ${i.engine.npmPackage}"); put("ownLogin", i.engine.loginArgs.isNotEmpty()) } } })
             "POST /api/engine/install" -> { state.installEngine(body(ex).str("id").orEmpty()); json(ex, buildJsonObject { put("ok", true) }) }
             "POST /api/engine/login" -> { state.loginEngine(body(ex).str("id").orEmpty()); json(ex, buildJsonObject { put("ok", true) }) }
             "POST /api/session/engine" -> { val b = body(ex); state.setEngine(sessionOf(b), b.str("engine") ?: "builtin"); json(ex, buildJsonObject { put("ok", true) }) }

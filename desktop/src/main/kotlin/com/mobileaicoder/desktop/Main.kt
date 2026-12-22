@@ -14,20 +14,32 @@ object Os {
 object Launcher {
     private fun run(vararg cmd: String) = runCatching { ProcessBuilder(*cmd).redirectErrorStream(true).start(); true }.getOrDefault(false)
 
-    /** The app in its own window (Edge/Chrome app mode, no tabs or address bar) when such a browser exists, else the normal browser. */
-    fun openApp(url: String) {
-        val browsers = when {
-            Os.windows -> listOf("C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe", "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe", "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe", "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe")
-            Os.mac -> listOf("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge", "/Applications/Chromium.app/Contents/MacOS/Chromium")
-            else -> listOf("/usr/bin/google-chrome", "/usr/bin/google-chrome-stable", "/usr/bin/chromium", "/usr/bin/chromium-browser", "/usr/bin/microsoft-edge", "/snap/bin/chromium")
+    /** Chrome-like browsers can show a page as a real app window (no tabs or address bar). */
+    fun appBrowser(): String? {
+        val fixed = when {
+            Os.windows -> listOf(System.getenv("ProgramFiles(x86)"), System.getenv("ProgramFiles"), System.getenv("LOCALAPPDATA")).filterNotNull().flatMap { b -> listOf("$b\\Microsoft\\Edge\\Application\\msedge.exe", "$b\\Google\\Chrome\\Application\\chrome.exe", "$b\\BraveSoftware\\Brave-Browser\\Application\\brave.exe") }
+            Os.mac -> listOf("Google Chrome", "Microsoft Edge", "Brave Browser", "Chromium").map { "/Applications/$it.app/Contents/MacOS/$it" }
+            else -> {
+                val dirs = System.getenv("PATH").orEmpty().split(':').filter { it.isNotBlank() } + listOf("/usr/bin", "/snap/bin")
+                val flat = listOf("/var/lib/flatpak/exports/bin", System.getProperty("user.home") + "/.local/share/flatpak/exports/bin")
+                listOf("google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "microsoft-edge", "microsoft-edge-stable", "brave-browser", "vivaldi").flatMap { n -> dirs.map { "$it/$n" } } +
+                    listOf("com.google.Chrome", "org.chromium.Chromium", "com.microsoft.Edge", "com.brave.Browser").flatMap { n -> flat.map { "$it/$n" } }
+            }
         }
-        browsers.firstOrNull { File(it).isFile }?.let { b -> if (run(b, "--app=$url", "--window-size=1100,800")) return }
-        openLink(url)
+        return fixed.firstOrNull { File(it).isFile }
     }
 
-    fun openLink(url: String) {
-        if (run(*when { Os.windows -> arrayOf("rundll32", "url.dll,FileProtocolHandler", url); Os.mac -> arrayOf("open", url); else -> arrayOf("xdg-open", url) })) return
-        runCatching { java.awt.Desktop.getDesktop().browse(java.net.URI(url)) }
+    /** Opens the app in its own window. Returns the window's process when the app can watch it, so closing the window closes the app. */
+    fun openApp(url: String, parts: WindowParts = WindowParts(), ownWindow: Boolean = false): Process? {
+        if (!ownWindow) appBrowser()?.let { b -> if (run(b, "--app=$url", "--window-size=1100,800")) return null }
+        if (!parts.ready()) runCatching { parts.fetch { println(it) } }.onFailure { println("Own window not available: ${it.message}") }
+        parts.open(url)?.let { return it }
+        openLink(url); return null
+    }
+
+    fun openLink(url: String): Boolean {
+        if (run(*when { Os.windows -> arrayOf("rundll32", "url.dll,FileProtocolHandler", url); Os.mac -> arrayOf("open", url); else -> arrayOf("xdg-open", url) })) return true
+        return runCatching { java.awt.Desktop.getDesktop().browse(java.net.URI(url)); true }.getOrDefault(false)
     }
 
     fun openFolder(f: File) {
@@ -52,6 +64,7 @@ private fun alreadyRunning(lock: File): String? {
 }
 
 fun main(args: Array<String>) {
+    if ("--prepare-window" in args) { if (Launcher.appBrowser() == null) runCatching { WindowParts().fetch { println(it) } }.onFailure { println("The app will use your browser: ${it.message}") }; return }
     val dataDir = File(System.getProperty("user.home"), ".mobileaicoder").also { it.mkdirs() }
     val lock = File(dataDir, "running.url")
     val noBrowser = "--no-browser" in args
@@ -62,10 +75,11 @@ fun main(args: Array<String>) {
     runCatching { lock.writeText(server.url); lock.deleteOnExit() }
     println("Mobile AI Coder ${Version.current} is running. Your files are in ${state.homeDir}")
     println("If no window opened, open this link: ${server.url}")
-    Thread { Updates.check(state) }.apply { isDaemon = true; start() }
-    if (!noBrowser) Launcher.openApp(server.url)
+    Thread { while (true) { Updates.check(state); Thread.sleep(6 * 3600_000L) } }.apply { isDaemon = true; start() }
+    val window = if (!noBrowser) Launcher.openApp(server.url, ownWindow = "--own-window" in args) else null
     while (true) {
-        Thread.sleep(15_000)
+        if (window != null) window.waitFor(15, java.util.concurrent.TimeUnit.SECONDS) else Thread.sleep(15_000)
+        if (window != null && !window.isAlive && !state.anyRunning()) { runCatching { lock.delete() }; server.stop(); return }
         if ("--keep-running" !in args && IdleRule.shouldQuit(System.currentTimeMillis(), server.lastRequest, state.anyRunning())) { println("Window closed; stopping."); runCatching { lock.delete() }; server.stop(); return }
     }
 }

@@ -26,12 +26,13 @@ main() {
   if [ "$(uname -s)" = Darwin ]; then
     ditto -x -k "$tmp/$file" "$tmp/new"; mkdir -p "$HOME/Applications"; dir="$HOME/Applications/Mobile AI Coder.app"
     rm -rf "$dir"; mv "$tmp/new/Mobile AI Coder.app" "$dir"
+    "$dir/Contents/Resources/runtime/bin/java" -jar "$dir/Contents/Resources/app.jar" --prepare-window || true
     echo "3/3  Done! It is in Applications in your home folder. Opening it now."
     [ -n "${MAC_NO_START:-}" ] || open "$dir"
   else
     tar -xzf "$tmp/$file" -C "$tmp/new"; dir="${XDG_DATA_HOME:-$HOME/.local/share}/mobile-ai-coder-app"
     mkdir -p "$(dirname "$dir")"; rm -rf "$dir"; mv "$tmp/new/MobileAICoder" "$dir"
-    "$dir/add-to-menu.sh" >/dev/null
+    "$dir/add-to-menu.sh" >/dev/null; "$dir/mobile-ai-coder" --prepare-window || true
     echo "3/3  Done! Find 'Mobile AI Coder' in your start menu. Opening it now."
     [ -n "${MAC_NO_START:-}" ] || (nohup "$dir/mobile-ai-coder" >/dev/null 2>&1 &)
   fi

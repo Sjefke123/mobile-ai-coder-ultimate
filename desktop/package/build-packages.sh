@@ -4,7 +4,7 @@
 set -euo pipefail
 JDKS=$(realpath "$1"); mkdir -p "$2"; OUT=$(realpath "$2"); ROOT=$(cd "$(dirname "$0")/.." && pwd)
 JAR="$ROOT/build/libs/mobile-ai-coder-desktop.jar"; V=$(tr -d '[:space:]' < "$ROOT/src/main/resources/version.txt")
-MODS=java.base,java.desktop,java.instrument,java.logging,java.management,java.naming,java.security.jgss,java.sql,jdk.crypto.ec,jdk.httpserver,jdk.unsupported
+MODS=java.base,java.desktop,java.instrument,java.logging,java.management,java.naming,java.net.http,java.scripting,java.security.jgss,java.sql,java.xml,jdk.crypto.ec,jdk.httpserver,jdk.jsobject,jdk.unsupported,jdk.unsupported.desktop,jdk.xml.dom
 JLINK="$JDKS/linux-x64/bin/jlink"
 home() { case $1 in mac-*) echo "$JDKS/$1/Contents/Home";; *) echo "$JDKS/$1";; esac; }
 
