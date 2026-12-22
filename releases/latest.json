@@ -1,7 +1,7 @@
 {
-  "versionCode": 22,
-  "versionName": "0.9.11",
-  "apkUrl": "https://github.com/Sjefke123/mobile-ai-coder-ultimate/raw/main/releases/mobile-ai-coder-v0.9.11.apk",
-  "sha256": "f0524d5dafb92f63756e857eb15a33a664f9bfb6d7cfd9f57afc00b439090c31",
-  "notes": "Clean chats: no more dark technical lines."
+  "versionCode": 23,
+  "versionName": "0.9.12",
+  "apkUrl": "https://github.com/Sjefke123/mobile-ai-coder-ultimate/raw/main/releases/mobile-ai-coder-v0.9.12.apk",
+  "sha256": "d25806573fd5f1510e52c765be38513444bc274372a8874950f839a6bfef6c7a",
+  "notes": "Browser login fixed."
 }
