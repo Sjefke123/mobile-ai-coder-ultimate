@@ -111,7 +111,7 @@ object Engines {
                             val target = input?.str("file_path") ?: input?.str("path") ?: input?.str("command") ?: input?.str("pattern") ?: ""
                             out += Line("tool", "▸ ${p.str("name")} ${target.take(120)}".trim())
                             if (p.str("name") in setOf("Write", "Edit", "MultiEdit", "NotebookEdit")) input?.str("file_path")?.let { fp ->
-                                val f = File(fp); val rel = runCatching { (if (f.isAbsolute) f.relativeTo(root) else f).path.replace(File.separatorChar, '/') }.getOrDefault(fp)
+                                val f = File(fp); val rel = runCatching { (if (f.isAbsolute || f.path.startsWith(File.separator)) f.relativeTo(root) else f).path.replace(File.separatorChar, '/') }.getOrDefault(fp)
                                 if (!rel.startsWith("..")) changed += rel
                             }
                         }
