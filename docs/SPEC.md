@@ -21,7 +21,8 @@ No mock-ups, no dead buttons; limitations are documented instead of hidden.
 | Download and chats keep working in the background | Done (foreground service, process-wide state) |
 | Several chats/projects at the same time | Done (per-chat state, approvals and activity; local model serves N chats) |
 | Separate AI per task: code, chat, pictures, voice | Done (More → AI roles) |
-| Make pictures | Done (OpenAI / Gemini image APIs; agent tool `generate_image`) |
+| Make pictures | Done (OpenAI / Gemini image APIs; agent tool `generate_image`); **on-phone picture AI** since 0.9.0 (stable-diffusion.cpp, CPU; models downloaded from Hugging Face; shown as “Photo AI: …”) — not yet tested on a real phone |
+| Teams set up by the app itself | Done in 0.9.0 (auto team from connected AIs; with one AI it works as writer + reviewer; editable) |
 | Voice in/out | Done (system speech recognizer, system voice or OpenAI speech API) |
 | See what the AI is doing | Done (live status line + activity log per chat) |
 | Code and Chats as separate categories | Done |

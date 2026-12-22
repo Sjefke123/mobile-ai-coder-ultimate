@@ -21,3 +21,7 @@ $NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip -o "$(dirname "$0")/..
 #   -DVulkan_GLSLC_EXECUTABLE=$NDK/shader-tools/linux-x86_64/glslc -DVulkan_INCLUDE_DIR=<Vulkan-Headers>/include
 #   -DVulkan_LIBRARY=$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/28/libvulkan.so
 # native/SUPPORTED_FLAGS.txt is generated from common/arg.cpp of the same commit; a unit test checks the app's server arguments against it.
+
+# Picture AI binary -> libsd.so: stable-diffusion.cpp (commit in native/SD_CPP_COMMIT), target sd-cli, cmake flags:
+#   -DSD_OPENSSL=OFF -DSD_WEBP=OFF -DSD_WEBM=OFF -DSD_BUILD_EXAMPLES=ON -DGGML_OPENMP=OFF + the same Android/NDK flags and -march=armv8.2-a+dotprod
+# native/SD_SUPPORTED_FLAGS.txt lists the options of that version; a unit test checks the app's arguments against it.

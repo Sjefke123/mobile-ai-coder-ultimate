@@ -10,6 +10,19 @@ enum class TeamMode(val label: String) { OFF("Off"), RELAY("Draft → review"), 
 
 /** Lets several AI accounts work on one chat message: one drafts and another improves it, or everyone answers. */
 object TeamChat {
+    /**
+     * Picks the team automatically: up to three connected AIs, fast/cheap ones first (they draft) and strong ones last (they review).
+     * With only one AI connected it works as a team of two roles (writer, then reviewer) so Team always works.
+     */
+    fun autoPick(accounts: List<Account>): List<Pair<Account, String>> {
+        val sorted = accounts.sortedBy { it.tier.ordinal }.take(3)
+        return when (sorted.size) {
+            0 -> emptyList()
+            1 -> listOf(sorted[0] to "${sorted[0].label} (writer)", sorted[0] to "${sorted[0].label} (reviewer)")
+            else -> sorted.map { it to it.label }
+        }
+    }
+
     /** Returns (who, text) pairs to show. In RELAY mode the last pair is the final answer; in ALL mode every answer is returned. */
     suspend fun run(mode: TeamMode, members: List<Pair<String, AiProvider>>, system: String, history: List<Msg>, question: String, onStep: (String) -> Unit = {}): List<Pair<String, String>> {
         require(members.size >= 2) { "A team needs at least two AI accounts (More → AI roles)" }

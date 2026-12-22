@@ -3,6 +3,7 @@ package com.mobileaicoder.ui
 import android.app.Application
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -90,9 +91,22 @@ class AppState(private val app: Application) {
     var speakAnswers by mutableStateOf(false)
     var teamMode by mutableStateOf(TeamMode.OFF)
     val team = mutableStateListOf<String>()
+    var teamAuto by mutableStateOf(true)
     fun changeTeamMode(m: TeamMode) { teamMode = m; store.put("teammode", m.name) }
-    fun toggleTeamMember(id: String) { if (id in team) team.remove(id) else team.add(id); store.put("team", team.joinToString(",")) }
-    fun cycleTeamMode() { if (team.size < 2) { notice = "Pick at least two AIs for the team: More → AI roles"; return }; changeTeamMode(TeamMode.entries[(teamMode.ordinal + 1) % TeamMode.entries.size]) }
+    /** The app sets the team up by itself from the connected AIs; the user can switch this off in More → AI roles and choose members. */
+    fun changeTeamAuto(on: Boolean) {
+        if (!on) { team.clear(); team.addAll(TeamChat.autoPick(accounts.toList()).map { it.first.id }.distinct()) }
+        teamAuto = on; store.put("teamauto", if (on) "1" else "0"); store.put("team", team.joinToString(","))
+    }
+    fun toggleTeamMember(id: String) { teamAuto = false; store.put("teamauto", "0"); if (id in team) team.remove(id) else team.add(id); store.put("team", team.joinToString(",")) }
+    /** Who is in the team right now, with a label for each. */
+    fun teamMembers(): List<Pair<Account, String>> =
+        if (teamAuto) TeamChat.autoPick(accounts.toList()) else team.mapNotNull { id -> accounts.firstOrNull { it.id == id } }.map { it to it.label }
+    fun cycleTeamMode() {
+        if (accounts.isEmpty()) { notice = "Connect an AI first"; return }
+        changeTeamMode(TeamMode.entries[(teamMode.ordinal + 1) % TeamMode.entries.size])
+        notice = when (teamMode) { TeamMode.OFF -> "Team off"; TeamMode.RELAY -> "Team: ${teamMembers().first().second} writes, ${teamMembers().getOrNull(1)?.second ?: "a reviewer"} improves"; TeamMode.ALL -> "Team: ${teamMembers().joinToString { it.second }} all answer" }
+    }
     val customPersonas = mutableStateListOf<Persona>()
     fun addPersona(label: String, prompt: String) { customPersonas += Persona("custom-" + UUID.randomUUID().toString().take(6), label.trim(), "Mine", prompt.trim()); store.put("personas", json.encodeToString(customPersonas.toList())) }
     fun removePersona(id: String) { customPersonas.removeAll { it.id == id }; store.put("personas", json.encodeToString(customPersonas.toList())) }
@@ -130,12 +144,13 @@ class AppState(private val app: Application) {
         store.get("routing")?.split(",")?.let { if (it.size == 2) routing = RoutingConfig(it[0] == "1", it[1] == "1") }
         store.get("roles")?.let { runCatching { json.decodeFromString<Map<String, String>>(it).forEach { (k, v) -> Role.valueOf(k).let { r -> roleAccount[r] = v } } } }
         store.get("rolemodels")?.let { runCatching { json.decodeFromString<Map<String, String>>(it).forEach { (k, v) -> roleModel[Role.valueOf(k)] = v } } }
-        store.get("teammode")?.let { runCatching { teamMode = TeamMode.valueOf(it) } }; store.get("team")?.split(",")?.filter { it.isNotBlank() }?.let { team.addAll(it) }
+        store.get("teammode")?.let { runCatching { teamMode = TeamMode.valueOf(it) } }; store.get("team")?.split(",")?.filter { it.isNotBlank() }?.let { team.addAll(it) }; teamAuto = store.get("teamauto") != "0"
         store.get("personas")?.let { runCatching { customPersonas.addAll(json.decodeFromString<List<Persona>>(it)) } }
         gitToken = store.get("gittoken").orEmpty()
         store.get("mcp")?.let { runCatching { mcpServers.addAll(json.decodeFromString<List<McpServer>>(it)) } }
         autoEdit = store.get("autoedit") != "0"; autoSave = store.get("autosave") != "0"; speakAnswers = store.get("speak") == "1"
         adbTarget = store.get("adbtarget"); adbMode = store.get("adbmode")?.let { runCatching { AdbMode.valueOf(it) }.getOrNull() } ?: AdbMode.SHIZUKU
+        localImageActive = store.get("localimg")
         store.get("localcfg")?.let { runCatching { localSettings = json.decodeFromString(it) } } ?: run { localSettings = LocalSettings.balanced(cores) }
         refreshProjects(); refreshChats(); refreshLocalFiles()
         checkUpdate(silent = true)
@@ -403,8 +418,58 @@ class AppState(private val app: Application) {
     var imageStatus by mutableStateOf("")
     var imageBusy by mutableStateOf(false)
     private fun imageSetup(): Pair<Account, String>? { val a = roleAccountFor(Role.IMAGE) ?: return null; val m = roleModelFor(Role.IMAGE, a); return if (m.isBlank()) null else a to m }
-    val imageConfigured: Boolean get() = imageSetup() != null
-    private suspend fun generate(prompt: String): ByteArray { val (a, m) = imageSetup() ?: throw IllegalStateException("Choose a Photo AI first (More → AI roles)"); return ImageClient(a.baseUrl, a.apiKey, m).generate(prompt) }
+    val imageConfigured: Boolean get() = (imageIsLocal && localImageActiveSpec() != null) || imageSetup() != null
+
+    // ---- local picture AI (stable-diffusion.cpp) ----
+    val LOCAL_IMAGE_ID = "local-image"
+    private val imageRunner = LocalImageRunner(File(app.applicationInfo.nativeLibraryDir, "libsd.so"))
+    private val imageDir = File(base, "models/images").also { it.mkdirs() }
+    val localImageSupported: Boolean get() = imageRunner.available && NativeBins.hasDotprod(NativeBins.cpuInfo())
+    val imageIsLocal: Boolean get() = roleAccount[Role.IMAGE] == LOCAL_IMAGE_ID
+    var localImageStatus by mutableStateOf("")
+    var localImageProgress by mutableIntStateOf(-1)
+    var localImageBusy by mutableStateOf(false)
+    var localImageActive by mutableStateOf<String?>(null)     // id of the picture model used for "On this phone"
+    fun imageFile(spec: ImageModelSpec) = File(imageDir, spec.fileName)
+    fun imageInstalled(spec: ImageModelSpec) = LocalModels.looksLikeGguf(imageFile(spec))
+    fun localImageActiveSpec(): ImageModelSpec? = LocalImageModels.all.firstOrNull { it.id == localImageActive && imageInstalled(it) } ?: LocalImageModels.all.firstOrNull { imageInstalled(it) }
+    /** Which AI makes pictures, in plain words. */
+    fun imageLabel(): String = when {
+        imageIsLocal -> localImageActiveSpec()?.let { "On this phone · ${it.label}" } ?: "On this phone · no picture model installed (More → Local AI)"
+        else -> imageSetup()?.let { "${it.first.label} · ${it.second}" } ?: "not set (More → Which AI for what)"
+    }
+    fun useLocalImageAi(spec: ImageModelSpec?) { spec?.let { localImageActive = it.id; store.put("localimg", it.id) }; assignRole(Role.IMAGE, LOCAL_IMAGE_ID) }
+    fun downloadImageModel(spec: ImageModelSpec) {
+        if (localImageBusy) return
+        if (!localImageSupported) { localImageStatus = "Picture AI on this phone needs a recent 64-bit ARM phone."; return }
+        localImageBusy = true; refreshBackground()
+        scope.launch {
+            try {
+                val f = imageFile(spec)
+                if (!LocalModels.looksLikeGguf(f)) {
+                    localImageStatus = "Downloading ${spec.label} (~${spec.sizeMb} MB). You can leave the app; it keeps going."
+                    withContext(Dispatchers.IO) { ModelDownloader().download(LocalImageModels.resolveUrl(spec), f, expectedBytes = spec.sizeMb * 1_000_000L, retries = 3) { d, t -> if (t > 0) localImageProgress = (d * 100 / t).toInt() } }
+                }
+                useLocalImageAi(spec); localImageStatus = "Ready — ${spec.label} is now your Photo AI."
+            } catch (e: Exception) { localImageStatus = "Failed: ${e.message?.take(200)}" } finally { localImageBusy = false; localImageProgress = -1; refreshBackground() }
+        }
+    }
+    fun deleteImageModel(spec: ImageModelSpec) {
+        imageFile(spec).delete(); File(imageFile(spec).path + ".part").delete()
+        if (localImageActive == spec.id) localImageActive = null
+        if (imageIsLocal && localImageActiveSpec() == null) assignRole(Role.IMAGE, null)
+        localImageStatus = "Removed ${spec.label}."
+    }
+    private suspend fun generate(prompt: String): ByteArray {
+        if (imageIsLocal) {
+            val spec = localImageActiveSpec() ?: throw IllegalStateException("No picture model on this phone yet: More → Local AI → Picture AI")
+            return withContext(Dispatchers.IO) {
+                imageRunner.generate(imageFile(spec), prompt, spec, localSettings.threads, File(base, "cache")) { l -> imageStatus = "Making the picture… $l"; localImageStatus = "Making the picture… $l" }
+            }
+        }
+        val (a, m) = imageSetup() ?: throw IllegalStateException("Choose a Photo AI first (More → AI roles)")
+        return ImageClient(a.baseUrl, a.apiKey, m).generate(prompt)
+    }
 
     fun makeImage(prompt: String) {
         if (imageBusy) return
@@ -560,6 +625,8 @@ class AppState(private val app: Application) {
         val text = when {
             localBusy && localProgress >= 0 -> "Downloading AI model… $localProgress%"
             localBusy -> "Starting on-device AI…"
+            localImageBusy && localImageProgress >= 0 -> "Downloading picture model… $localImageProgress%"
+            imageBusy && imageIsLocal -> "Making a picture on this phone…"
             running.isNotEmpty() -> (if (running.size > 1) "${running.size} chats working · " else "") + running.first().action.ifBlank { "Working…" }
             localActiveModel != null && localSettings.keepRunning -> "On-device AI is running"
             else -> null
@@ -597,11 +664,11 @@ class AppState(private val app: Application) {
                 s.log("Using ${aiLabel(s.kind)}")
                 if (order.first().kind == ProviderKind.LOCAL_PHONE) s.lines += ChatLine(ChatLine.Kind.TOOL, "▸ ${aiLabel(s.kind)}")
                 val code = s.kind == Session.Kind.CODE
-                val members = team.mapNotNull { id -> accounts.firstOrNull { it.id == id } }
+                val members = teamMembers()
                 if (!code && teamMode != TeamMode.OFF && members.size >= 2) {
                     val persona = Personas.find(s.persona, customPersonas.toList())?.prompt.orEmpty()
                     s.history += Msg.User(text)
-                    val out = TeamChat.run(teamMode, members.map { it.label to it.toProvider() }, "You are a friendly, concise assistant. $persona", s.history.toList(), text) { st -> s.action = st; s.log(st); refreshBackground() }
+                    val out = TeamChat.run(teamMode, members.map { (a, label) -> label to a.toProvider() }, "You are a friendly, concise assistant. $persona", s.history.toList(), text) { st -> s.action = st; s.log(st); refreshBackground() }
                     val finalText = if (teamMode == TeamMode.RELAY) out.last().second else out.firstOrNull { !it.second.startsWith("Failed") }?.second ?: out.first().second
                     if (teamMode == TeamMode.RELAY) s.lines += ChatLine(ChatLine.Kind.TOOL, "▸ ${out.first().first}: first draft written")
                     out.filter { teamMode == TeamMode.ALL || it === out.last() }.forEach { (who, t) -> s.lines += ChatLine(ChatLine.Kind.AI, (if (teamMode == TeamMode.ALL) "【$who】\n" else "") + t) }

@@ -254,3 +254,50 @@ class ShareAndKeyTests {
         assertFalse(KeyCheck.looksLike(ProviderKind.OPENAI, "hello world this is not a key at all"))
     }
 }
+
+class LocalImageTests {
+    @get:Rule val tmp = TemporaryFolder()
+
+    @Test fun imageCliFlagsExistInTheBundledBinary() {
+        val supported = javaClass.getResourceAsStream("/sd_supported_flags.txt")!!.bufferedReader().readLines().toSet()
+        com.mobileaicoder.local.LocalImageModels.all.forEach { spec ->
+            com.mobileaicoder.local.LocalImageModels.args(java.io.File("/m.gguf"), "a cat", java.io.File("/o.png"), spec, 4).filter { it.startsWith("-") && it.length > 1 && !it.drop(1).first().isDigit() }
+                .forEach { assertTrue("sd-cli does not know $it", it in supported) }
+        }
+    }
+
+    @Test fun picksTheRightFileFromTheRepoAndFallsBack() {
+        val server = okhttp3.mockwebserver.MockWebServer().apply { start() }
+        val spec = com.mobileaicoder.local.LocalImageModels.all[0]
+        server.enqueue(okhttp3.mockwebserver.MockResponse().setBody("""{"siblings":[{"rfilename":"README.md"},{"rfilename":"sd_turbo-f16-q4_0.gguf"},{"rfilename":"sd_turbo-f16-q8_0.gguf"}]}"""))
+        val base = server.url("").toString().trimEnd('/')
+        assertTrue(com.mobileaicoder.local.LocalImageModels.resolveUrl(spec, base = base).endsWith("sd_turbo-f16-q8_0.gguf"))
+        server.enqueue(okhttp3.mockwebserver.MockResponse().setResponseCode(500))
+        assertTrue(com.mobileaicoder.local.LocalImageModels.resolveUrl(spec, base = base).endsWith(spec.fileName))
+        server.shutdown()
+    }
+
+    @Test fun runnerReturnsThePictureOrAReadableError() {
+        val spec = com.mobileaicoder.local.LocalImageModels.all[0]
+        val ok = tmp.newFile("ok.sh").apply { writeText("#!/bin/sh\nwhile [ \"\$1\" != \"-o\" ]; do shift; done\nshift\necho step 1/4\nprintf 'PNGDATA-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx' > \"\$1\"\n"); setExecutable(true) }
+        val logs = mutableListOf<String>()
+        val bytes = com.mobileaicoder.local.LocalImageRunner(ok).generate(tmp.newFile("m.gguf"), "a cat", spec, 2, tmp.newFolder("w"), 20) { logs += it }
+        assertTrue(String(bytes).startsWith("PNGDATA")); assertTrue(logs.any { it.contains("step 1/4") })
+        val bad = tmp.newFile("bad.sh").apply { writeText("#!/bin/sh\necho out of memory while loading\nexit 7\n"); setExecutable(true) }
+        val e = assertThrows(IllegalStateException::class.java) { com.mobileaicoder.local.LocalImageRunner(bad).generate(tmp.newFile("m2.gguf"), "a cat", spec, 2, tmp.newFolder("w2"), 20) }
+        assertTrue(e.message!!, e.message!!.contains("out of memory") && e.message!!.contains("exit 7"))
+        assertThrows(IllegalArgumentException::class.java) { com.mobileaicoder.local.LocalImageRunner(java.io.File("/nonexistent")).generate(tmp.newFile("m3.gguf"), "x", spec, 2, tmp.newFolder("w3"), 5) }
+    }
+}
+
+
+class AutoTeamTests {
+    private fun acc(id: String, tier: Tier) = Account(id, id, ProviderKind.OPENAI, "u", "m", "k", tier)
+    @Test fun teamSetsItselfUp() {
+        assertTrue(TeamChat.autoPick(emptyList()).isEmpty())
+        val one = TeamChat.autoPick(listOf(acc("A", Tier.STRONG)))
+        assertEquals(listOf("A (writer)", "A (reviewer)"), one.map { it.second }); assertEquals(one[0].first, one[1].first)
+        val many = TeamChat.autoPick(listOf(acc("S1", Tier.STRONG), acc("F1", Tier.FAST), acc("S2", Tier.STRONG), acc("F2", Tier.FAST)))
+        assertEquals(3, many.size); assertEquals("F1", many[0].first.id)   // fast drafts first, strong reviews last
+    }
+}

@@ -284,7 +284,7 @@ private fun AgentScreen(s: AppState, kind: Session.Kind) {
                     }
                 }
             }
-            if (sess.kind == Session.Kind.CHAT) FilterChip(selected = s.teamMode != TeamMode.OFF && s.team.size >= 2, onClick = { s.cycleTeamMode() }, label = { Text("Team: ${s.teamMode.label}", maxLines = 1) })
+            if (sess.kind == Session.Kind.CHAT) FilterChip(selected = s.teamMode != TeamMode.OFF, onClick = { s.cycleTeamMode() }, label = { Text("Team: ${s.teamMode.label}", maxLines = 1) })
             if (sess.kind == Session.Kind.CODE) FilterChip(selected = sess.mode == Mode.PLAN, onClick = { sess.mode = if (sess.mode == Mode.PLAN) Mode.AGENT else Mode.PLAN }, label = { Text(if (sess.mode == Mode.PLAN) "Plan only" else "Build") })
             IconToggleButton(checked = s.speakAnswers, onCheckedChange = { s.changeSpeak(it) }) { Icon(if (s.speakAnswers) Icons.Default.VolumeUp else Icons.Default.VolumeOff, "Read answers aloud") }
             Spacer(Modifier.weight(1f))

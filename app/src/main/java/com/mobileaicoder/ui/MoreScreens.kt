@@ -38,9 +38,10 @@ fun RolesScreen(s: AppState) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(role.label, style = MaterialTheme.typography.titleSmall); Text(role.hint, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     ExposedDropdownMenuBox(open, { open = it }) {
-                        OutlinedTextField(chosen?.let { "${it.label} · ${it.model}" } ?: if (role == Role.CODE || role == Role.CHAT) "Default account" else "Not set", {}, readOnly = true, modifier = Modifier.menuAnchor().fillMaxWidth(), trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(open) })
+                        OutlinedTextField(if (role == Role.IMAGE && s.imageIsLocal) "On this phone (local picture AI)" else chosen?.let { "${it.label} · ${it.model}" } ?: if (role == Role.CODE || role == Role.CHAT) "Default account" else "Not set", {}, readOnly = true, modifier = Modifier.menuAnchor().fillMaxWidth(), trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(open) })
                         ExposedDropdownMenu(open, { open = false }) {
                             DropdownMenuItem(text = { Text(if (role == Role.CODE || role == Role.CHAT) "Default account" else "Not set") }, onClick = { s.assignRole(role, null); open = false })
+                            if (role == Role.IMAGE) DropdownMenuItem(text = { Text("On this phone (local picture AI)") }, onClick = { s.useLocalImageAi(null); open = false })
                             s.accounts.forEach { a -> DropdownMenuItem(text = { Text("${a.label} · ${a.model}") }, onClick = { s.assignRole(role, a.id, s.roleModel[role]); open = false }) }
                         }
                     }
@@ -54,10 +55,14 @@ fun RolesScreen(s: AppState) {
         }
         HorizontalDivider()
         Text("Chat team", style = MaterialTheme.typography.titleSmall)
-        Text("Let several AIs work on one chat message. Tick two or more accounts, then pick how they cooperate. You can also switch it in the Chat tab (Team chip).", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Let several AIs work on one chat message. The app sets the team up by itself; switch it off only if you want to choose the members yourself. You can also switch Team on or off in the Chats tab.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { com.mobileaicoder.providers.TeamMode.entries.forEach { m -> FilterChip(s.teamMode == m, { s.changeTeamMode(m) }, label = { Text(m.label, fontSize = 12.sp) }) } }
-        Text(when (s.teamMode) { com.mobileaicoder.providers.TeamMode.RELAY -> "The first ticked AI writes a draft, the second improves it. You see the final answer."; com.mobileaicoder.providers.TeamMode.ALL -> "All ticked AIs answer at the same time and you see every answer."; else -> "Off: one AI answers." }, fontSize = 12.sp)
-        s.accounts.forEach { a -> Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(a.id in s.team, { s.toggleTeamMember(a.id) }); Text("${a.label} · ${a.model}", fontSize = 13.sp) } }
+        Text(when (s.teamMode) { com.mobileaicoder.providers.TeamMode.RELAY -> "The first AI writes a draft, the second improves it. You see the final answer."; com.mobileaicoder.providers.TeamMode.ALL -> "All team members answer at the same time and you see every answer."; else -> "Off: one AI answers." }, fontSize = 12.sp)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) { Text("Set up the team automatically"); Text(if (s.teamAuto) "Team now: " + (s.teamMembers().joinToString { it.second }.ifBlank { "connect an AI first" }) else "You choose the members below.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            Switch(s.teamAuto, { s.changeTeamAuto(it) })
+        }
+        if (!s.teamAuto) s.accounts.forEach { a -> Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(a.id in s.team, { s.toggleTeamMember(a.id) }); Text("${a.label} · ${a.model}", fontSize = 13.sp) } }
         HorizontalDivider()
         Text("Your on-phone model is also an OpenAI-compatible API at http://127.0.0.1:8080/v1 while it runs, so other apps on this phone can use it.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
@@ -117,6 +122,25 @@ fun LocalAiScreen(s: AppState) {
         OutlinedButton(onClick = { importLauncher.launch(arrayOf("*/*")) }) { Text("Import a .gguf model from my phone") }
 
         HorizontalDivider()
+        Text("Picture AI (makes images on this phone)", style = MaterialTheme.typography.titleSmall)
+        Text("These models draw pictures without internet or an account. Active picture AI: " + (if (s.imageIsLocal) s.localImageActiveSpec()?.label ?: "none installed" else "not selected (currently: ${s.imageLabel()})"), fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+        if (!s.localImageSupported) Text("Needs a recent 64-bit ARM phone with the dot-product extension.", fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
+        if (s.localImageProgress >= 0) LinearProgressIndicator(progress = { s.localImageProgress / 100f }, modifier = Modifier.fillMaxWidth())
+        if (s.localImageStatus.isNotBlank()) Text(s.localImageStatus, fontSize = 13.sp, color = if (s.localImageStatus.startsWith("Failed") || s.localImageStatus.contains("could not")) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+        com.mobileaicoder.local.LocalImageModels.all.forEach { m ->
+            val have = s.imageInstalled(m)
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                Row(Modifier.padding(start = 12.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text((if (s.imageIsLocal && s.localImageActiveSpec()?.id == m.id) "● " else "") + m.label, style = MaterialTheme.typography.titleSmall)
+                        Text("~${m.sizeMb} MB · needs ~${m.minRamGb} GB RAM · ${m.hint}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (have) { TextButton(onClick = { s.useLocalImageAi(m) }) { Text("Use") }; IconButton(onClick = { s.deleteImageModel(m) }) { Icon(Icons.Default.Delete, "Delete picture model") } }
+                    else TextButton(onClick = { s.downloadImageModel(m) }, enabled = !s.localImageBusy && s.localImageSupported) { Text("Download") }
+                }
+            }
+        }
+        HorizontalDivider()
         Text("Speed & memory", style = MaterialTheme.typography.titleSmall)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             AssistChip(onClick = { draft = LocalSettings.low(s.cores) }, label = { Text("Low memory") })
@@ -149,8 +173,10 @@ fun ImagesScreen(s: AppState) {
     val bmp = remember(s.imageBytes) { s.imageBytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap() } }
     Column(Modifier.padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("Pictures", style = MaterialTheme.typography.titleMedium)
-        if (!s.imageConfigured) Text("Choose a Photo AI first: More → AI roles → Photo AI (OpenAI or Gemini account).", color = MaterialTheme.colorScheme.error)
+        Text("Photo AI: ${s.imageLabel()}", fontSize = 13.sp, color = MaterialTheme.colorScheme.primary)
+        if (!s.imageConfigured) Text("Choose a Photo AI first: More → AI roles → Photo AI, or install one on this phone: More → Local AI → Picture AI.", color = MaterialTheme.colorScheme.error)
         OutlinedTextField(prompt, { prompt = it }, label = { Text("Describe the picture") }, minLines = 2, modifier = Modifier.fillMaxWidth())
+        if (s.imageIsLocal) Text("On this phone a picture takes from 10 seconds to a few minutes; keep the app open or let it run in the background.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Button(onClick = { s.makeImage(prompt) }, enabled = s.imageConfigured && prompt.isNotBlank() && !s.imageBusy) { Text("Make picture") }
         if (s.imageBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (s.imageStatus.isNotBlank()) Text(s.imageStatus, fontSize = 13.sp)
