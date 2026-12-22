@@ -5,8 +5,10 @@
 An Android app that runs a tool-using AI coding agent directly on your phone — no computer needed.
 Kotlin + Jetpack Compose, warm Claude-style design (terracotta accent, light and dark).
 
-**Download (Android):** [mobile-ai-coder-v0.9.9.apk](https://github.com/Sjefke123/mobile-ai-coder-ultimate/raw/main/releases/mobile-ai-coder-v0.9.9.apk) — open it on your phone and allow "install unknown apps". (Debug-signed build.)
+**Download (Android):** [mobile-ai-coder-v0.9.10.apk](https://github.com/Sjefke123/mobile-ai-coder-ultimate/raw/main/releases/mobile-ai-coder-v0.9.10.apk) — open it on your phone and allow "install unknown apps". (Debug-signed build.)
 
+> **v0.9.10:** the choice of which AI answers is now computed in one tested place (`Router.chain`) used for sending; every error names the AI that failed and what was tried (“local: No credit … (tried or → local)”); the activity log starts each message with “Will try: …”; a stale chosen AI is forgotten instead of blocking fallback.
+>
 > **v0.9.9:** Automatic mode remembers an AI that has no credit / a refused key and skips it for a while (it is still tried last), the Login tab shows “Skipped in Auto: no credit” with Add credit / Try again; an AI you pick yourself in the chat stays — the app only switches by itself on Automatic; failed team members show one short line instead of an error box; the chat scrolls to the latest message when the keyboard opens.
 >
 > **v0.9.8:** calmer chat screen — one header row (title, new chat, Options), one AI chip, at most one hint line; AI choice and all options (persona, team, plan-only, auto-edit, undo, read aloud, activity log) are in two bottom sheets with big tappable rows instead of stacked chips and drop-down menus that lay over the chat.

@@ -457,3 +457,35 @@ class AutoPickTests {
         assertThrows(ProviderException::class.java) { runBlocking { rp.chat("", emptyList(), emptyList()) } }; assertEquals(listOf(401), seen)
     }
 }
+
+
+class ChainTests {
+    private fun acc(id: String, kind: ProviderKind = ProviderKind.OPENAI, tier: Tier = Tier.STRONG, model: String = "m") = Account(id, id, kind, "u", model, "k", tier)
+    private val or = acc("or", ProviderKind.OPENROUTER, model = "anthropic/claude-sonnet-4.5")
+    private val local = acc("local", ProviderKind.LOCAL_PHONE, Tier.FAST, "local")
+    private fun chain(accounts: List<Account>, active: String?, role: String? = null, override: String? = null, model: String? = null, broken: Set<String> = emptySet()) =
+        Router.chain(accounts, active, role, override, model, "hi", Mode.CHAT, RoutingConfig(auto = false, fallback = true), { it.id in broken }, "free/model:free")
+
+    @Test fun automaticTriesEverythingAndPutsBrokenLast() {
+        assertEquals(listOf("or", "or-free", "local"), chain(listOf(or, local), "or").map { it.id })
+        assertEquals(listOf("or-free", "local", "or"), chain(listOf(or, local), "or", broken = setOf("or")).map { it.id })
+        assertEquals(listOf("local", "or", "or-free"), chain(listOf(or, local), "local").map { it.id })
+    }
+
+    @Test fun anAiYouPickedStaysAlone() {
+        assertEquals(listOf("local"), chain(listOf(or, local), "or", override = "local").map { it.id })
+        val m = chain(listOf(or, local), "local", override = "or", model = "openai/gpt-4.1").single()
+        assertEquals("openai/gpt-4.1", m.model)
+    }
+
+    @Test fun staleChoiceIsIgnoredAndNothingBreaksWithoutAccounts() {
+        assertEquals(listOf("or", "or-free", "local"), chain(listOf(or, local), "or", override = "deleted-account-id").map { it.id })
+        assertTrue(chain(emptyList(), null).isEmpty())
+    }
+
+    @Test fun finalErrorNamesTheAi() = runBlocking<Unit> {
+        val p = FallbackProvider(listOf(or, local), make = { object : AiProvider { override suspend fun chat(system: String, history: List<Msg>, tools: List<ToolDef>): AiReply = throw ProviderException("No credit (HTTP 402)", 402) } })
+        val e = assertThrows(ProviderException::class.java) { runBlocking { p.chat("", emptyList(), emptyList()) } }
+        assertTrue(e.message!!, e.message!!.startsWith("local: No credit") && e.message!!.contains("tried or → local")); assertEquals(402, e.httpStatus)
+    }
+}

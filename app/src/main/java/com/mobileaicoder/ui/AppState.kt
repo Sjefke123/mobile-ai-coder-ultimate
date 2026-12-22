@@ -770,13 +770,11 @@ class AppState(private val app: Application) {
         if (s.running || text.isBlank()) return
         if (accounts.isEmpty()) { notice = "Add an AI account first (Chat tab)"; return }
         val role = if (s.kind == Session.Kind.CODE) Role.CODE else Role.CHAT
-        val order0 = Router.order(accounts.toList(), s.accountOverride?.takeIf { id -> accounts.any { it.id == id } } ?: roleAccount[role] ?: activeAccountId, text, s.mode, routing)
-        val order1 = order0.mapIndexed { i, a -> if (i == 0 && a.kind == ProviderKind.OPENROUTER && s.modelOverride != null && a.id == s.accountOverride) a.copy(model = s.modelOverride!!) else a }
-        // if a paid OpenRouter model cannot be used (no credit, bad key), try a free model of the same login before anything else
-        val explicit = s.accountOverride != null     // the user picked an AI: it stays, the app never switches behind their back
-        val chain = order1.flatMap { a -> if (a.kind == ProviderKind.OPENROUTER && !a.model.endsWith(":free")) listOf(a, a.copy(id = a.id + "-free", label = a.label + " (free model)", model = OPENROUTER_FREE)) else listOf(a) }
-        val order = if (explicit) chain.take(1) else Router.prioritize(chain) { isUnavailable(it) }
+        val explicit = s.accountOverride?.let { id -> accounts.any { it.id == id } } == true      // the user picked an AI: it stays
+        if (s.accountOverride != null && !explicit) { s.accountOverride = null; s.localOverride = null; s.modelOverride = null }   // stale choice: forget it
+        val order = Router.chain(accounts.toList(), activeAccountId, roleAccount[role], s.accountOverride, s.modelOverride, text, s.mode, routing, { isUnavailable(it) }, OPENROUTER_FREE)
         val ws = Workspace(s.dir)
+        s.log("Will try: " + order.joinToString(" → ") { "${it.label} (${it.model})" } + if (explicit) "  [your choice, no switching]" else "")
         s.lines += ChatLine(ChatLine.Kind.USER, text); s.running = true; s.changed.clear(); s.action = "Thinking…"; s.log("You: ${text.take(80)}"); refreshBackground()
         val mark = s.history.size
         val shown = linkedSetOf<String>()
