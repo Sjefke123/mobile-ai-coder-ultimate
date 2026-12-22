@@ -198,6 +198,9 @@ private fun SetupCard(s: AppState) {
         Text(kind.info, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (kind == ProviderKind.LOCAL_PHONE) LocalModelCard(s)
         else {
+            Button(onClick = { s.loginWithOpenRouter() }, enabled = !s.loginBusy, modifier = Modifier.fillMaxWidth()) { Text(if (s.loginBusy) "Waiting for the browser…" else "Easiest: log in with Google/GitHub (no key needed)") }
+            if (s.loginStatus.isNotBlank()) Text(s.loginStatus, fontSize = 13.sp, color = MaterialTheme.colorScheme.primary)
+            Text("or use a key from one provider:", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             OutlinedButton(onClick = { openInBrowser(ctx, url) }) { Icon(Icons.AutoMirrored.Filled.OpenInNew, null); Spacer(Modifier.width(8.dp)); Text("Get a key — $label") }
             val clipText = clip.getText()?.text.orEmpty()
             if (com.mobileaicoder.providers.KeyCheck.looksLike(kind, clipText) && key != clipText.trim()) Button(onClick = { key = clipText.trim() }, modifier = Modifier.fillMaxWidth()) { Text("Use the key I just copied") }
@@ -243,6 +246,8 @@ private fun AgentScreen(s: AppState, kind: Session.Kind) {
     var input by remember { mutableStateOf("") }
     var menu by remember { mutableStateOf(false) }
     var personaMenu by remember { mutableStateOf(false) }
+    var teamMenu by remember { mutableStateOf(false) }
+    var teamDialog by remember { mutableStateOf(false) }
     var showActivity by remember { mutableStateOf(false) }
     var linkFor by remember { mutableStateOf<String?>(null) }
     var linkResult by remember { mutableStateOf<String?>(null) }
@@ -272,7 +277,15 @@ private fun AgentScreen(s: AppState, kind: Session.Kind) {
             if (sess != null) IconButton(onClick = { if (sess.kind == Session.Kind.CHAT) s.createChat() else s.newSession(sess) }) { Icon(Icons.Default.AddComment, "New chat") }
             if (sess?.kind == Session.Kind.CODE) IconButton(onClick = { s.undo() }) { Icon(Icons.AutoMirrored.Filled.Undo, "Undo last file change") }
         }
-        Text("AI: ${s.aiLabel(kind)}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp), maxLines = 1)
+        if (sess != null) Box(Modifier.padding(horizontal = 8.dp)) {
+            var aiMenu by remember { mutableStateOf(false) }
+            TextButton(onClick = { aiMenu = true }) { Text("AI: ${s.aiLabel(kind, sess)}", fontSize = 12.sp, maxLines = 1); Icon(Icons.Default.ArrowDropDown, null) }
+            DropdownMenu(aiMenu, { aiMenu = false }) {
+                DropdownMenuItem(text = { Text("Automatic (recommended)") }, onClick = { s.chooseAi(sess, null); aiMenu = false })
+                s.aiChoices().forEach { c -> DropdownMenuItem(text = { Text(c.label) }, onClick = { s.chooseAi(sess, c); aiMenu = false }) }
+                if (s.aiChoices().isEmpty()) DropdownMenuItem(text = { Text("Add an AI in More → Accounts") }, onClick = { aiMenu = false })
+            }
+        }
         if (sess != null) Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Box {
                 AssistChip(onClick = { personaMenu = true }, label = { Text(Personas.find(sess.persona, s.customPersonas.toList())?.label ?: "Persona: default", maxLines = 1) }, leadingIcon = { Icon(Icons.Default.Person, null, Modifier.size(18.dp)) })
@@ -284,7 +297,14 @@ private fun AgentScreen(s: AppState, kind: Session.Kind) {
                     }
                 }
             }
-            if (sess.kind == Session.Kind.CHAT) FilterChip(selected = s.teamMode != TeamMode.OFF, onClick = { s.cycleTeamMode() }, label = { Text("Team: ${s.teamMode.label}", maxLines = 1) })
+            if (sess.kind == Session.Kind.CHAT) Box {
+                FilterChip(selected = s.teamMode != TeamMode.OFF, onClick = { teamMenu = true }, label = { Text("Team: ${s.teamMode.label}", maxLines = 1) })
+                DropdownMenu(teamMenu, { teamMenu = false }) {
+                    TeamMode.entries.forEach { m -> DropdownMenuItem(text = { Column { Text(m.label); Text(m.hint, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) } }, onClick = { s.changeTeamMode(m); teamMenu = false }) }
+                    HorizontalDivider()
+                    DropdownMenuItem(text = { Text("Choose writer & checker…") }, onClick = { teamMenu = false; teamDialog = true })
+                }
+            }
             if (sess.kind == Session.Kind.CODE) FilterChip(selected = sess.mode == Mode.PLAN, onClick = { sess.mode = if (sess.mode == Mode.PLAN) Mode.AGENT else Mode.PLAN }, label = { Text(if (sess.mode == Mode.PLAN) "Plan only" else "Build") })
             IconToggleButton(checked = s.speakAnswers, onCheckedChange = { s.changeSpeak(it) }) { Icon(if (s.speakAnswers) Icons.Default.VolumeUp else Icons.Default.VolumeOff, "Read answers aloud") }
             Spacer(Modifier.weight(1f))
@@ -335,6 +355,7 @@ private fun AgentScreen(s: AppState, kind: Session.Kind) {
         }
     }
 
+    if (teamDialog) TeamDialog(s) { teamDialog = false }
     if (showActivity && sess != null) AlertDialog(
         onDismissRequest = { showActivity = false }, title = { Text("What the AI is doing") },
         text = { LazyColumn(Modifier.heightIn(max = 380.dp)) { items(sess.activity.toList().asReversed()) { Text(it, fontFamily = FontFamily.Monospace, fontSize = 12.sp, modifier = Modifier.padding(vertical = 2.dp)) } } },
@@ -356,4 +377,30 @@ private fun AgentScreen(s: AppState, kind: Session.Kind) {
             dismissButton = { if (linkResult == null) TextButton(onClick = { linkFor = null }) { Text("Cancel") } },
         )
     }
+}
+
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TeamDialog(s: AppState, onClose: () -> Unit) {
+    val members = s.teamMembers()
+    var writer by remember { mutableStateOf(members.lastOrNull()?.first?.id) }
+    var checker by remember { mutableStateOf(members.firstOrNull()?.first?.id) }
+    @Composable fun picker(title: String, value: String?, set: (String) -> Unit) {
+        var open by remember { mutableStateOf(false) }
+        ExposedDropdownMenuBox(open, { open = it }) {
+            OutlinedTextField(s.accounts.firstOrNull { it.id == value }?.let { "${it.label} · ${it.model}" } ?: "Choose", {}, readOnly = true, label = { Text(title) }, modifier = Modifier.menuAnchor().fillMaxWidth(), trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(open) })
+            ExposedDropdownMenu(open, { open = false }) { s.accounts.forEach { a -> DropdownMenuItem(text = { Text("${a.label} · ${a.model}") }, onClick = { set(a.id); open = false }) } }
+        }
+    }
+    AlertDialog(
+        onDismissRequest = onClose, title = { Text("Team") },
+        text = { Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(if (s.teamAuto) "The app picked this team for you. Change it only if you want." else "You chose this team.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            picker("Writer (best answer)", writer) { writer = it }
+            picker("Checker (small, fast)", checker) { checker = it }
+        } },
+        confirmButton = { Button(onClick = { val w = writer; val c = checker; if (w != null && c != null) s.setTeam(w, c); onClose() }) { Text("Save") } },
+        dismissButton = { TextButton(onClick = { s.changeTeamAuto(true); onClose() }) { Text("Automatic") } },
+    )
 }

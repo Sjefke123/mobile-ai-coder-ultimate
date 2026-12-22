@@ -39,7 +39,11 @@ internal suspend fun postJson(url: String, headers: Map<String, String>, body: S
                 response.use {
                     val text = it.body?.string().orEmpty()
                     if (!it.isSuccessful) {
-                        cont.resumeWithException(ProviderException("HTTP ${it.code}: ${text.take(500)}", it.code))
+                        cont.resumeWithException(ProviderException(when (it.code) {
+                            402 -> "No credit left on this account (HTTP 402). Add credit on the provider's website, or pick a free model."
+                            401, 403 -> "The key was refused (HTTP ${it.code}). Log in again or paste a new key."
+                            429 -> "Too many requests right now (HTTP 429). Wait a moment and try again."
+                            else -> "HTTP ${it.code}: ${text.take(500)}" }, it.code))
                     } else try {
                         cont.resume(jsonCodec.parseToJsonElement(text).jsonObject)
                     } catch (e: Exception) {

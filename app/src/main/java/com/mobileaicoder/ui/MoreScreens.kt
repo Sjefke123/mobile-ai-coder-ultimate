@@ -57,7 +57,7 @@ fun RolesScreen(s: AppState) {
         Text("Chat team", style = MaterialTheme.typography.titleSmall)
         Text("Let several AIs work on one chat message. The app sets the team up by itself; switch it off only if you want to choose the members yourself. You can also switch Team on or off in the Chats tab.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { com.mobileaicoder.providers.TeamMode.entries.forEach { m -> FilterChip(s.teamMode == m, { s.changeTeamMode(m) }, label = { Text(m.label, fontSize = 12.sp) }) } }
-        Text(when (s.teamMode) { com.mobileaicoder.providers.TeamMode.RELAY -> "The first AI writes a draft, the second improves it. You see the final answer."; com.mobileaicoder.providers.TeamMode.ALL -> "All team members answer at the same time and you see every answer."; else -> "Off: one AI answers." }, fontSize = 12.sp)
+        Text(s.teamMode.hint, fontSize = 12.sp)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) { Text("Set up the team automatically"); Text(if (s.teamAuto) "Team now: " + (s.teamMembers().joinToString { it.second }.ifBlank { "connect an AI first" }) else "You choose the members below.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             Switch(s.teamAuto, { s.changeTeamAuto(it) })

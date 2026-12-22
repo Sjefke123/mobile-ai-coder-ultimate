@@ -57,6 +57,9 @@ class Session(val kind: Kind, val name: String, val dir: File) {
     var approval by mutableStateOf<Approval?>(null)
     var mode by mutableStateOf(if (kind == Kind.CODE) Mode.AGENT else Mode.CHAT)
     var persona by mutableStateOf<String?>(null)
+    var accountOverride by mutableStateOf<String?>(null)   // chosen in the chat header: which AI answers in this chat
+    var localOverride by mutableStateOf<String?>(null)     // chosen on-phone model file for this chat
+    var modelOverride by mutableStateOf<String?>(null)     // chosen model name (OpenRouter and similar) for this chat
     var job: Job? = null
     val changed = linkedSetOf<String>()
     val title: String get() = lines.firstOrNull { it.kind == ChatLine.Kind.USER }?.text?.take(40) ?: prettyName(name)
@@ -99,13 +102,17 @@ class AppState(private val app: Application) {
         teamAuto = on; store.put("teamauto", if (on) "1" else "0"); store.put("team", team.joinToString(","))
     }
     fun toggleTeamMember(id: String) { teamAuto = false; store.put("teamauto", "0"); if (id in team) team.remove(id) else team.add(id); store.put("team", team.joinToString(",")) }
+    /** Chosen in the chat: the strong [writerId] answers, the fast [checkerId] checks. (Team order is fast → strong.) */
+    fun setTeam(writerId: String, checkerId: String) { team.clear(); team.add(checkerId); team.add(writerId); teamAuto = false; store.put("teamauto", "0"); store.put("team", team.joinToString(",")) }
+    fun teamWriter(): String? = teamMembers().lastOrNull()?.second
+    fun teamChecker(): String? = teamMembers().firstOrNull()?.second
     /** Who is in the team right now, with a label for each. */
     fun teamMembers(): List<Pair<Account, String>> =
         if (teamAuto) TeamChat.autoPick(accounts.toList()) else team.mapNotNull { id -> accounts.firstOrNull { it.id == id } }.map { it to it.label }
     fun cycleTeamMode() {
         if (accounts.isEmpty()) { notice = "Connect an AI first"; return }
         changeTeamMode(TeamMode.entries[(teamMode.ordinal + 1) % TeamMode.entries.size])
-        notice = when (teamMode) { TeamMode.OFF -> "Team off"; TeamMode.RELAY -> "Team: ${teamMembers().first().second} writes, ${teamMembers().getOrNull(1)?.second ?: "a reviewer"} improves"; TeamMode.ALL -> "Team: ${teamMembers().joinToString { it.second }} all answer" }
+        notice = if (teamMode == TeamMode.OFF) "Team off" else "Team: ${teamMode.label}"
     }
     val customPersonas = mutableStateListOf<Persona>()
     fun addPersona(label: String, prompt: String) { customPersonas += Persona("custom-" + UUID.randomUUID().toString().take(6), label.trim(), "Mine", prompt.trim()); store.put("personas", json.encodeToString(customPersonas.toList())) }
@@ -413,6 +420,34 @@ class AppState(private val app: Application) {
         }
     }
 
+    // ---- one login for many AIs (OpenRouter) ----
+    var loginBusy by mutableStateOf(false)
+    var loginStatus by mutableStateOf("")
+    private var loginServer: com.mobileaicoder.auth.OpenRouterAuth.CallbackServer? = null
+    /** Opens the browser login; when the user is back, the app has an OpenRouter key and a working account. */
+    fun loginWithOpenRouter() {
+        if (loginBusy) return
+        val pkce = com.mobileaicoder.auth.OpenRouterAuth.newPkce()
+        val server = try { com.mobileaicoder.auth.OpenRouterAuth.CallbackServer() } catch (e: Exception) { loginStatus = "Could not start the login: ${e.message}"; return }
+        loginServer = server; loginBusy = true; loginStatus = "Log in in your browser, then come back here…"
+        com.mobileaicoder.ui.openInBrowser(app, com.mobileaicoder.auth.OpenRouterAuth.loginUrl(server.url, pkce))
+        scope.launch {
+            try {
+                val code = withContext(Dispatchers.IO) { server.awaitCode() }
+                if (code == null) { loginStatus = "Login was not finished. Tap the button to try again."; return@launch }
+                loginStatus = "Almost done…"
+                val key = withContext(Dispatchers.IO) { com.mobileaicoder.auth.OpenRouterAuth.exchange(code, pkce) }
+                val kind = ProviderKind.OPENROUTER
+                accounts.removeAll { it.kind == kind && it.label.startsWith("OpenRouter (logged in") }
+                addAccount(Account("", "OpenRouter (logged in)", kind, kind.defaultBaseUrl, kind.defaultModel, key, Tier.STRONG)); activate(accounts.last().id)
+                loginStatus = "Logged in ✓ — you can now chat with many AIs. Pick a model under More → Accounts, or leave it automatic."
+                notice = "Logged in"
+            } catch (e: Exception) { loginStatus = "Login failed: ${e.message?.take(150)}" }
+            finally { loginBusy = false; server.close(); loginServer = null }
+        }
+    }
+    fun cancelLogin() { loginServer?.close(); loginBusy = false; loginStatus = "Login cancelled." }
+
     // ---- images & voice ----
     var imageBytes by mutableStateOf<ByteArray?>(null)
     var imageStatus by mutableStateOf("")
@@ -520,15 +555,28 @@ class AppState(private val app: Application) {
     private fun categoryOf(f: File) = LocalModels.all.firstOrNull { fileOf(it).name == f.name }?.category ?: "Chat"
     /** Small models (under about 1.5 GB) make more mistakes; the UI warns about them. */
     /** Which AI answers in this kind of chat, in plain words (also names the on-phone model). */
-    fun aiLabel(kind: Session.Kind): String {
+    fun aiLabel(kind: Session.Kind, sess: Session? = null): String {
         val role = if (kind == Session.Kind.CODE) Role.CODE else Role.CHAT
-        val a = roleAccountFor(role) ?: activeAccount ?: return "No AI connected"
-        if (a.kind != ProviderKind.LOCAL_PHONE) return "${a.label} · ${a.model}"
+        val a = accounts.firstOrNull { it.id == sess?.accountOverride } ?: roleAccountFor(role) ?: activeAccount ?: return "No AI connected"
+        if (a.kind != ProviderKind.LOCAL_PHONE) return "${a.label} · ${if (a.id == sess?.accountOverride) sess.modelOverride ?: a.model else a.model}"
         val want = if (kind == Session.Kind.CODE) "Code" else "Chat"
-        val f = localFiles.firstOrNull { it.name == localActiveModel && categoryOf(it) == want } ?: localFiles.filter { categoryOf(it) == want }.maxByOrNull { it.length() } ?: localFiles.firstOrNull { it.name == localActiveModel } ?: localFiles.firstOrNull()
+        val f = localFiles.firstOrNull { it.name == sess?.localOverride } ?: localFiles.firstOrNull { it.name == localActiveModel && categoryOf(it) == want } ?: localFiles.filter { categoryOf(it) == want }.maxByOrNull { it.length() } ?: localFiles.firstOrNull { it.name == localActiveModel } ?: localFiles.firstOrNull()
         val name = f?.let { fl -> LocalModels.all.firstOrNull { fileOf(it).name == fl.name }?.label ?: fl.name } ?: "no model installed"
         return "On this phone · $name"
     }
+    private val OPENROUTER_MODELS = listOf("Claude Sonnet" to "anthropic/claude-sonnet-4.5", "GPT" to "openai/gpt-4.1", "Gemini Flash (cheap)" to "google/gemini-2.5-flash", "DeepSeek (cheap)" to "deepseek/deepseek-chat", "Llama 3.3 70B (free)" to "meta-llama/llama-3.3-70b-instruct:free")
+    /** Everything the user can pick in a chat: cloud AIs and installed on-phone models. */
+    class AiChoice(val label: String, val accountId: String, val localFile: String?, val model: String? = null)
+    fun aiChoices(): List<AiChoice> = buildList {
+        accounts.filter { it.kind != ProviderKind.LOCAL_PHONE }.forEach { a ->
+            if (a.kind == ProviderKind.OPENROUTER) OPENROUTER_MODELS.forEach { (label, model) -> add(AiChoice("$label (OpenRouter)", a.id, null, model)) }
+            else add(AiChoice("${a.label} · ${a.model}", a.id, null))
+        }
+        accounts.firstOrNull { it.kind == ProviderKind.LOCAL_PHONE }?.let { loc ->
+            localFiles.forEach { f -> add(AiChoice("On this phone · " + (LocalModels.all.firstOrNull { fileOf(it).name == f.name }?.label ?: f.name), loc.id, f.name)) }
+        }
+    }
+    fun chooseAi(s: Session, c: AiChoice?) { s.accountOverride = c?.accountId; s.localOverride = c?.localFile; s.modelOverride = c?.model }
     fun localActiveSmall(): Boolean = localFiles.firstOrNull { it.name == localActiveModel }?.let { it.length() < 1_500_000_000L } ?: false
     fun refreshLocalFiles() { localFiles.clear(); localFiles.addAll(modelsDir.listFiles()?.filter { it.name.endsWith(".gguf") && LocalModels.looksLikeGguf(it) }?.sortedBy { it.name }.orEmpty()) }
     fun fileOf(spec: LocalModelSpec) = File(modelsDir, spec.fileName)
@@ -611,7 +659,7 @@ class AppState(private val app: Application) {
     private suspend fun ensureLocalRunning(s: Session): String? = withContext(Dispatchers.IO) {
         try {
             val want = if (s.kind == Session.Kind.CODE) "Code" else "Chat"
-            val preferred = localFiles.filter { categoryOf(it) == want }.maxByOrNull { it.length() }
+            val preferred = localFiles.firstOrNull { it.name == s.localOverride } ?: localFiles.filter { categoryOf(it) == want }.maxByOrNull { it.length() }
                 ?: localFiles.firstOrNull { it.name == localActiveModel } ?: localFiles.maxByOrNull { it.length() }
                 ?: return@withContext "The on-phone model is not installed. Open More → Local AI."
             if (localServer.isHealthy() && (localActiveModel == preferred.name || localActiveModel == null)) return@withContext null
@@ -692,7 +740,8 @@ class AppState(private val app: Application) {
         if (s.running || text.isBlank()) return
         if (accounts.isEmpty()) { notice = "Add an AI account first (Chat tab)"; return }
         val role = if (s.kind == Session.Kind.CODE) Role.CODE else Role.CHAT
-        val order = Router.order(accounts.toList(), roleAccount[role] ?: activeAccountId, text, s.mode, routing)
+        val order0 = Router.order(accounts.toList(), s.accountOverride?.takeIf { id -> accounts.any { it.id == id } } ?: roleAccount[role] ?: activeAccountId, text, s.mode, routing)
+        val order = order0.mapIndexed { i, a -> if (i == 0 && a.kind == ProviderKind.OPENROUTER && s.modelOverride != null && a.id == s.accountOverride) a.copy(model = s.modelOverride!!) else a }
         val ws = Workspace(s.dir)
         s.lines += ChatLine(ChatLine.Kind.USER, text); s.running = true; s.changed.clear(); s.action = "Thinking…"; s.log("You: ${text.take(80)}"); refreshBackground()
         val mark = s.history.size
@@ -701,17 +750,22 @@ class AppState(private val app: Application) {
             try {
                 val provider = FallbackProvider(order, { s.lines += ChatLine(ChatLine.Kind.TOOL, "↪ $it"); s.log(it) })
                 if (order.first().kind == ProviderKind.LOCAL_PHONE) ensureLocalRunning(s)?.let { s.lines += ChatLine(ChatLine.Kind.ERROR, it); return@launch }
-                s.log("Using ${aiLabel(s.kind)}")
-                if (order.first().kind == ProviderKind.LOCAL_PHONE) s.lines += ChatLine(ChatLine.Kind.TOOL, "▸ ${aiLabel(s.kind)}")
+                s.log("Using ${aiLabel(s.kind, s)}")
+                if (order.first().kind == ProviderKind.LOCAL_PHONE) s.lines += ChatLine(ChatLine.Kind.TOOL, "▸ ${aiLabel(s.kind, s)}")
                 val code = s.kind == Session.Kind.CODE
                 val members = teamMembers()
                 if (!code && teamMode != TeamMode.OFF && members.size >= 2) {
                     val persona = Personas.find(s.persona, customPersonas.toList())?.prompt.orEmpty()
                     s.history += Msg.User(text)
-                    val out = TeamChat.run(teamMode, members.map { (a, label) -> label to a.toProvider() }, "You are a friendly, concise assistant. $persona", s.history.toList(), text) { st -> s.action = st; s.log(st); refreshBackground() }
-                    val finalText = if (teamMode == TeamMode.RELAY) out.last().second else out.firstOrNull { !it.second.startsWith("Failed") }?.second ?: out.first().second
-                    if (teamMode == TeamMode.RELAY) s.lines += ChatLine(ChatLine.Kind.TOOL, "▸ ${out.first().first}: first draft written")
-                    out.filter { teamMode == TeamMode.ALL || it === out.last() }.forEach { (who, t) -> s.lines += ChatLine(ChatLine.Kind.AI, (if (teamMode == TeamMode.ALL) "【$who】\n" else "") + t) }
+                    val finalText = TeamChat.run(teamMode, members.map { (a, label) -> label to a.toProvider() }, "You are a friendly, concise assistant. Reply in the user's language. $persona", s.history.toList(), text,
+                        onStep = { st -> s.action = st; s.log(st); refreshBackground() },
+                        onShow = { sh -> s.lines += when (sh.kind) {
+                            ShowKind.ANSWER -> ChatLine(ChatLine.Kind.AI, sh.text)
+                            ShowKind.DRAFT -> ChatLine(ChatLine.Kind.TOOL, "✎ Draft by ${sh.who}:\n${sh.text.take(600)}")
+                            ShowKind.FINAL -> ChatLine(ChatLine.Kind.AI, sh.text)
+                            ShowKind.CHECK_OK -> ChatLine(ChatLine.Kind.TOOL, "✓ Checked by ${sh.who}")
+                            ShowKind.CHECK_NOTE -> ChatLine(ChatLine.Kind.TOOL, "⚠ ${sh.who} suggests:\n${sh.text}")
+                            ShowKind.ALT -> ChatLine(ChatLine.Kind.AI, "【${sh.who}】\n${sh.text}") } })
                     s.history += Msg.Assistant(finalText, emptyList())
                     if (speakAnswers) speak(finalText)
                     return@launch

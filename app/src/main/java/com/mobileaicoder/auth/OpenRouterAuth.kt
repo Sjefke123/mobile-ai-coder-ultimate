@@ -1,0 +1,66 @@
+package com.mobileaicoder.auth
+
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.URLDecoder
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.util.Base64
+
+/**
+ * "Log in once in the browser, then use many AIs": OpenRouter's official OAuth-style PKCE login. The user signs in on openrouter.ai
+ * (Google, GitHub or e-mail); the app receives an API key for the user's own OpenRouter account. No password or browser session is ever read.
+ */
+object OpenRouterAuth {
+    const val BASE = "https://openrouter.ai"
+    private val b64 = Base64.getUrlEncoder().withoutPadding()
+
+    class Pkce(val verifier: String, val challenge: String)
+
+    fun newPkce(): Pkce {
+        val raw = ByteArray(48).also { SecureRandom().nextBytes(it) }
+        val verifier = b64.encodeToString(raw)
+        return Pkce(verifier, b64.encodeToString(MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray(Charsets.US_ASCII))))
+    }
+
+    fun loginUrl(callback: String, pkce: Pkce, base: String = BASE) =
+        "$base/auth?callback_url=${java.net.URLEncoder.encode(callback, "UTF-8")}&code_challenge=${pkce.challenge}&code_challenge_method=S256"
+
+    /** Turns the one-time code into the user's API key. */
+    fun exchange(code: String, pkce: Pkce, client: OkHttpClient = OkHttpClient(), base: String = BASE): String {
+        val body = """{"code":"$code","code_verifier":"${pkce.verifier}","code_challenge_method":"S256"}"""
+        client.newCall(Request.Builder().url("$base/api/v1/auth/keys").post(body.toRequestBody("application/json".toMediaType())).build()).execute().use { r ->
+            val text = r.body?.string().orEmpty()
+            require(r.isSuccessful) { "Login failed (HTTP ${r.code}). Try again." }
+            return Json.parseToJsonElement(text).jsonObject["key"]?.jsonPrimitive?.content ?: throw IllegalStateException("No key in the answer")
+        }
+    }
+
+    /** A tiny web server on this phone (127.0.0.1) that catches the redirect after the browser login and reads `?code=`. */
+    class CallbackServer : java.io.Closeable {
+        private val server = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
+        val url: String get() = "http://localhost:${server.localPort}/callback"
+
+        /** Blocks until the browser comes back (or the time is up). Returns the code, or null on timeout. */
+        fun awaitCode(timeoutMs: Int = 300_000): String? {
+            server.soTimeout = timeoutMs
+            return try {
+                server.accept().use { s ->
+                    val line = s.getInputStream().bufferedReader().readLine().orEmpty()          // GET /callback?code=xyz HTTP/1.1
+                    val code = Regex("[?&]code=([^&\\s]+)").find(line)?.groupValues?.get(1)?.let { URLDecoder.decode(it, "UTF-8") }
+                    val page = if (code != null) "<h2>Logged in ✓</h2><p>You can close this tab and go back to Mobile AI Coder.</p>" else "<h2>Login did not finish</h2><p>Go back to the app and try again.</p>"
+                    s.getOutputStream().apply { write("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n<html><body style=\"font-family:sans-serif;padding:24px\">$page</body></html>".toByteArray()); flush() }
+                    code
+                }
+            } catch (e: java.net.SocketTimeoutException) { null } catch (e: java.net.SocketException) { null }
+        }
+        override fun close() { runCatching { server.close() } }
+    }
+}

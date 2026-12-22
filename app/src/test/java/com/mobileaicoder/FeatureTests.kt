@@ -153,15 +153,25 @@ class AdbTests {
 class TeamAndPersonaTests {
     private fun fake(reply: String) = object : AiProvider { override suspend fun chat(system: String, history: List<Msg>, tools: List<ToolDef>) = AiReply(reply + ":" + (history.lastOrNull() as? Msg.User)?.text?.take(12), emptyList()) }
 
-    @Test fun relayAndAll() = runBlocking<Unit> {
-        val steps = mutableListOf<String>()
-        val r = TeamChat.run(TeamMode.RELAY, listOf("A" to fake("draft"), "B" to fake("final")), "", listOf(Msg.User("hello")), "hello") { steps += it }
-        assertEquals(2, r.size); assertTrue(r.last().second.startsWith("final:A user asked")); assertEquals(2, steps.size)
-        val all = TeamChat.run(TeamMode.ALL, listOf("A" to fake("a"), "B" to fake("b")), "", listOf(Msg.User("q")), "q")
-        assertEquals(listOf("A", "B"), all.map { it.first })
-        val failing = object : AiProvider { override suspend fun chat(system: String, history: List<Msg>, tools: List<ToolDef>): AiReply = throw ProviderException("down") }
-        assertTrue(TeamChat.run(TeamMode.ALL, listOf("A" to failing, "B" to fake("b")), "", listOf(Msg.User("q")), "q").first().second.startsWith("Failed"))
-        assertThrows(IllegalArgumentException::class.java) { runBlocking { TeamChat.run(TeamMode.RELAY, listOf("A" to fake("x")), "", emptyList(), "q") } }
+    @Test fun checkRelayAndAll() = runBlocking<Unit> {
+        val shown = mutableListOf<TeamShow>(); val steps = mutableListOf<String>()
+        // quick check: the strong AI answers (shown first), the fast AI only speaks up when something is wrong
+        val ok = TeamChat.run(TeamMode.CHECK, listOf("Fast" to fake("OK"), "Strong" to fake("answer")), "", listOf(Msg.User("hello")), "hello", { steps += it }) { shown += it }
+        assertTrue(ok.startsWith("answer")); assertEquals(listOf(ShowKind.ANSWER, ShowKind.CHECK_OK), shown.map { it.kind }); assertEquals("Strong", shown[0].who)
+        shown.clear()
+        val bad = TeamChat.run(TeamMode.CHECK, listOf("Fast" to fake("- wrong year"), "Strong" to fake("answer")), "", listOf(Msg.User("q")), "q") { shown += it }
+        assertTrue(bad.startsWith("answer")); assertEquals(ShowKind.CHECK_NOTE, shown.last().kind)
+        shown.clear()
+        val slowChecker = object : AiProvider { override suspend fun chat(system: String, history: List<Msg>, tools: List<ToolDef>): AiReply = throw ProviderException("down") }
+        TeamChat.run(TeamMode.CHECK, listOf("Fast" to slowChecker, "Strong" to fake("answer")), "", listOf(Msg.User("q")), "q") { shown += it }
+        assertEquals(listOf(ShowKind.ANSWER), shown.map { it.kind })          // a failing checker never breaks the answer
+        shown.clear()
+        val relay = TeamChat.run(TeamMode.RELAY, listOf("A" to fake("draft"), "B" to fake("final")), "", listOf(Msg.User("hello")), "hello") { shown += it }
+        assertTrue(relay.startsWith("final:A user asked")); assertEquals(listOf(ShowKind.DRAFT, ShowKind.FINAL), shown.map { it.kind })
+        shown.clear()
+        TeamChat.run(TeamMode.ALL, listOf("A" to fake("a"), "B" to fake("b")), "", listOf(Msg.User("q")), "q") { shown += it }
+        assertEquals(setOf("A", "B"), shown.map { it.who }.toSet())
+        assertThrows(IllegalArgumentException::class.java) { runBlocking { TeamChat.run(TeamMode.CHECK, listOf("A" to fake("x")), "", emptyList(), "q") } }
     }
 
     @Test fun personasAndDelegateRoles() {
@@ -296,8 +306,46 @@ class AutoTeamTests {
     @Test fun teamSetsItselfUp() {
         assertTrue(TeamChat.autoPick(emptyList()).isEmpty())
         val one = TeamChat.autoPick(listOf(acc("A", Tier.STRONG)))
-        assertEquals(listOf("A (writer)", "A (reviewer)"), one.map { it.second }); assertEquals(one[0].first, one[1].first)
+        assertEquals(listOf("A (checker)", "A (writer)"), one.map { it.second }); assertEquals(one[0].first, one[1].first)
         val many = TeamChat.autoPick(listOf(acc("S1", Tier.STRONG), acc("F1", Tier.FAST), acc("S2", Tier.STRONG), acc("F2", Tier.FAST)))
         assertEquals(3, many.size); assertEquals("F1", many[0].first.id)   // fast drafts first, strong reviews last
+    }
+}
+
+
+class LoginTests {
+    @Test fun pkceMatchesTheRfc() {
+        val p = com.mobileaicoder.auth.OpenRouterAuth.newPkce()
+        val expected = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(java.security.MessageDigest.getInstance("SHA-256").digest(p.verifier.toByteArray()))
+        assertEquals(expected, p.challenge); assertTrue(p.verifier.length in 43..128)
+        val url = com.mobileaicoder.auth.OpenRouterAuth.loginUrl("http://localhost:1234/callback", p)
+        assertTrue(url.startsWith("https://openrouter.ai/auth?callback_url=http%3A%2F%2Flocalhost%3A1234%2Fcallback") && url.contains("code_challenge=${p.challenge}") && url.contains("S256"))
+    }
+
+    @Test fun browserRedirectIsCaughtAndCodeIsExchanged() {
+        com.mobileaicoder.auth.OpenRouterAuth.CallbackServer().use { cb ->
+            val port = java.net.URI(cb.url).port
+            val result = java.util.concurrent.atomic.AtomicReference<String?>()
+            val t = Thread { result.set(cb.awaitCode(10_000)) }.also { it.start() }
+            Thread.sleep(200)
+            val body = java.net.URL("http://127.0.0.1:$port/callback?code=abc%2B123").readText()   // what the browser does after login
+            t.join(5000)
+            assertEquals("abc+123", result.get()); assertTrue(body.contains("Logged in"))
+        }
+        val server = okhttp3.mockwebserver.MockWebServer().apply { start() }
+        server.enqueue(okhttp3.mockwebserver.MockResponse().setBody("""{"key":"sk-or-v1-test"}"""))
+        val pk = com.mobileaicoder.auth.OpenRouterAuth.newPkce()
+        assertEquals("sk-or-v1-test", com.mobileaicoder.auth.OpenRouterAuth.exchange("abc", pk, base = server.url("").toString().trimEnd('/')))
+        val req = server.takeRequest(); assertEquals("/api/v1/auth/keys", req.path); assertTrue(req.body.readUtf8().contains(pk.verifier))
+        server.enqueue(okhttp3.mockwebserver.MockResponse().setResponseCode(403))
+        assertThrows(IllegalArgumentException::class.java) { com.mobileaicoder.auth.OpenRouterAuth.exchange("abc", pk, base = server.url("").toString().trimEnd('/')) }
+        server.shutdown()
+        // a login that is never finished times out instead of hanging
+        com.mobileaicoder.auth.OpenRouterAuth.CallbackServer().use { assertNull(it.awaitCode(300)) }
+    }
+
+    @Test fun checkerWording() {
+        assertTrue(com.mobileaicoder.providers.TeamChat.isOk("OK")); assertTrue(com.mobileaicoder.providers.TeamChat.isOk("OK, looks right."))
+        assertFalse(com.mobileaicoder.providers.TeamChat.isOk("- The year is wrong\n- Missing the second step"))
     }
 }

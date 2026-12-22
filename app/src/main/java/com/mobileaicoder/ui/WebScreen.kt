@@ -73,8 +73,19 @@ fun WebScreen(s: AppState, goChat: () -> Unit) {
     var address by remember { mutableStateOf("") }
     var askText by remember { mutableStateOf<String?>(null) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("Chat websites", style = MaterialTheme.typography.headlineSmall)
-        Text("These open in your own browser, where you are already logged in (Google sign-in, passkeys and subscriptions work). When you are done, come back here: your chats in this app keep running.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Log in", style = MaterialTheme.typography.headlineSmall)
+        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
+            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("One login → many AIs in this app", style = MaterialTheme.typography.titleMedium)
+                Text("Log in once in your browser with Google, GitHub or e-mail (OpenRouter). Then Claude, GPT, Gemini, DeepSeek and more work right here in your chats, with no keys to copy. You pay per use from your own credit, and some models are free.", fontSize = 13.sp)
+                Button(onClick = { s.loginWithOpenRouter() }, enabled = !s.loginBusy, modifier = Modifier.fillMaxWidth()) { Text(if (s.loginBusy) "Waiting for the browser…" else "Log in with the browser") }
+                if (s.loginBusy) TextButton(onClick = { s.cancelLogin() }) { Text("Cancel") }
+                if (s.loginStatus.isNotBlank()) Text(s.loginStatus, fontSize = 13.sp, color = if (s.loginStatus.startsWith("Login failed") || s.loginStatus.contains("not finished")) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+                Text("This does not use your Claude or ChatGPT subscription — those do not allow other apps to use them. It is a separate, official login for apps.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        Text("Chat websites", style = MaterialTheme.typography.titleMedium)
+        Text("These open in your own browser, where you are already logged in (Google sign-in, passkeys and subscriptions work). They are the normal websites, separate from the chats in this app.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         WEB_SITES.forEach { (name, url, hint) ->
             Card(onClick = { openInBrowser(ctx, url) }, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
                 Column(Modifier.fillMaxWidth().padding(14.dp)) { Text(name, style = MaterialTheme.typography.titleMedium); Text(hint, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
