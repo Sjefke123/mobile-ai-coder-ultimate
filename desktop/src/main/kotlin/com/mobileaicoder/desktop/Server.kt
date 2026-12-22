@@ -28,7 +28,7 @@ class DServer(private val state: DState, val token: String = newToken(), port: I
     @Volatile private var loginServer: OpenRouterAuth.CallbackServer? = null
 
     init {
-        server.createContext("/") { ex -> try { handle(ex) } catch (e: Throwable) { runCatching { send(ex, 500, "text/plain", "Error: ${e.message}".toByteArray()) } } finally { ex.close() } }
+        server.createContext("/") { ex -> try { handle(ex) } catch (e: Throwable) { AppLog.add("Request ${ex.requestURI.path}: ${e.message}"); runCatching { send(ex, 500, "text/plain", "Error: ${e.message}".toByteArray()) } } finally { ex.close() } }
         server.executor = Executors.newCachedThreadPool { r -> Thread(r, "desktop-http").apply { isDaemon = true } }
         server.start()
     }
@@ -62,7 +62,7 @@ class DServer(private val state: DState, val token: String = newToken(), port: I
             else send(ex, 200, when { name.endsWith(".html") -> "text/html; charset=utf-8"; name.endsWith(".js") -> "text/javascript; charset=utf-8"; name.endsWith(".css") -> "text/css; charset=utf-8"; else -> "application/octet-stream" }, data)
         }
         if (ex.requestMethod == "POST" && ex.requestHeaders.getFirst("Content-Type").orEmpty().lowercase().startsWith("application/json").not()) return fail(ex, 415, "JSON required")
-        try { api(ex, path, q) } catch (e: IllegalArgumentException) { fail(ex, 400, e.message ?: "Bad request") } catch (e: IllegalStateException) { fail(ex, 400, e.message ?: "Not possible") }
+        try { if (!extra(ex, path, q)) api(ex, path, q) } catch (e: IllegalArgumentException) { fail(ex, 400, e.message ?: "Bad request") } catch (e: IllegalStateException) { fail(ex, 400, e.message ?: "Not possible") }
     }
 
     private fun sessionOf(b: JsonObject) = state.session(b.str("kind") ?: "chat", b.str("name") ?: error("name missing"))
@@ -73,6 +73,62 @@ class DServer(private val state: DState, val token: String = newToken(), port: I
         putJsonArray("lines") { s.lines.toList().forEach { l -> addJsonObject { put("k", l.kind); put("t", l.text) } } }
         s.approval?.let { a -> putJsonObject("approval") { put("id", a.id); put("description", a.description) } }
         putJsonArray("activity") { s.activity.toList().takeLast(60).forEach { add(it) } }
+    }
+
+    private fun ok(ex: HttpExchange, more: JsonObjectBuilder.() -> Unit = {}) = json(ex, buildJsonObject { put("ok", true); more() })
+    private fun projectDir(name: String) = state.session("code", name).dir
+    private fun idle(name: String) = require(!state.session("code", name).running) { "Wait until the AI is finished, or press Stop" }
+
+    /** Projects, local AI extras, diagnostics and the update center. */
+    private fun extra(ex: HttpExchange, path: String, q: Map<String, String>): Boolean {
+        val post = ex.requestMethod == "POST"; val b = if (post && path.startsWith("/api/x/")) body(ex) else JsonObject(emptyMap())
+        fun p(k: String) = b.str(k) ?: q[k] ?: throw IllegalArgumentException("$k missing")
+        when (ex.requestMethod + " " + path.removePrefix("/api/x/")) {
+            "POST ui-ready" -> { Startup.mark("First screen drawn"); ok(ex) }
+            "GET diagnostics" -> json(ex, buildJsonObject {
+                putJsonArray("checks") { Diagnostics.run(state).forEach { c -> addJsonObject { put("title", c.title); put("ok", c.ok); put("detail", c.detail); put("fix", c.fix); put("fixLabel", c.fixLabel); put("ask", c.ask) } } }
+                putJsonArray("startup") { Startup.report().forEach { (n, ms) -> addJsonObject { put("name", n); put("ms", ms) } } }
+                putJsonArray("log") { AppLog.tail(60).forEach { add(it) } }
+            })
+            "POST fix" -> { val m = Diagnostics.fix(state, p("id")); ok(ex) { put("message", m) } }
+            "GET update" -> json(ex, buildJsonObject {
+                put("version", Version.current); put("previous", Updates.previousVersion())
+                putJsonArray("history") { Updates.history().forEach { add(it) } }
+            })
+            "POST update" -> { Updates.start(mode = p("mode")); ok(ex) }
+            "GET hardware" -> json(ex, buildJsonObject {
+                state.local.hardware().forEach { (k, v) -> put(k, v) }
+            })
+            "GET local" -> json(ex, buildJsonObject {
+                val s = state.local.settings(); put("ctx", s.ctx); put("threads", s.threads); put("gpu", s.gpu); put("folder", state.local.modelsDir.path)
+                put("cores", Runtime.getRuntime().availableProcessors())
+                putJsonArray("history") { state.local.history().forEach { add(it) } }
+            })
+            "POST local/settings" -> { state.local.saveSettings(p("ctx").toInt(), p("threads").toInt(), p("gpu") == "true"); ok(ex) }
+            "POST local/import" -> { val id = state.local.import(p("path")); state.localInstalled(state.local.spec(id)); ok(ex) }
+            "POST local/folder" -> { state.local.modelsDir.mkdirs(); Launcher.openFolder(state.local.modelsDir); ok(ex) }
+            "POST local/stop" -> { state.local.stop(); ok(ex) }
+            "POST engine/test" -> { val m = state.testEngine(p("id")); ok(ex) { put("message", m) } }
+            "POST export" -> { val f = state.export(state.session(p("kind"), p("name"))); ok(ex) { put("path", f.path) } }
+            "GET project" -> { val dir = projectDir(p("name")); json(ex, buildJsonObject {
+                put("path", dir.path)
+                putJsonArray("files") { state.projectFiles(p("name")).forEach { (f, n) -> addJsonObject { put("path", f); put("size", n) } } }
+                putJsonArray("backups") { state.backups.list(p("name")).forEach { add(it.name) } }
+                state.backups.list(p("name")).firstOrNull()?.let { last -> putJsonArray("changes") { state.backups.changes(last, dir).forEach { (f, w) -> addJsonObject { put("path", f); put("what", w) } } } }
+                runCatching { ProjectGit.info(dir) }.getOrNull()?.let { (branch, lines) -> put("branch", branch); putJsonArray("git") { lines.forEach { add(it) } } }
+            }) }
+            "GET project/file" -> { val w = com.mobileaicoder.agent.Workspace(projectDir(p("name"))); val f = w.resolve(p("path")); require(f.isFile && f.length() < 500_000) { "This file is too big to open here" }
+                val text = f.readText(); require('\u0000' !in text) { "This is not a text file" }; json(ex, buildJsonObject { put("text", text) }) }
+            "POST project/save" -> { idle(p("name")); state.backups.make(p("name"), projectDir(p("name"))); com.mobileaicoder.agent.Workspace(projectDir(p("name"))).write(p("path"), p("text")); ok(ex) }
+            "GET project/diff" -> { val last = state.backups.list(p("name")).firstOrNull() ?: throw IllegalStateException("No backup yet"); val d = state.backups.diff(last, projectDir(p("name")), p("path")); json(ex, buildJsonObject { put("diff", d) }) }
+            "POST project/undo" -> { idle(p("name")); val n = state.backups.restore(p("name"), projectDir(p("name")), b.str("backup")?.takeIf { it.isNotBlank() }); ok(ex) { put("files", n) } }
+            "POST project/backup" -> { checkNotNull(state.backups.make(p("name"), projectDir(p("name")))) { "The project is too big to back up" }; ok(ex) }
+            "POST project/run" -> { val cmd = p("command").trim(); require(cmd.isNotEmpty()) { "Type a command" }
+                val out = com.mobileaicoder.agent.Workspace(projectDir(p("name"))).run(cmd, 120); ok(ex) { put("output", out.takeLast(20_000)) } }
+            "POST project/commit" -> { val r = ProjectGit.commit(projectDir(p("name")), b.str("message").orEmpty()); ok(ex) { put("message", r) } }
+            else -> return false
+        }
+        return true
     }
 
     private fun api(ex: HttpExchange, path: String, q: Map<String, String>) {

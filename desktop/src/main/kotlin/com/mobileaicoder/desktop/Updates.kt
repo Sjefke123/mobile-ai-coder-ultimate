@@ -31,13 +31,20 @@ object Updates {
         true
     }.getOrDefault(false)
 
-    fun command(windows: Boolean = Os.windows): List<String> =
-        if (windows) listOf("powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", "irm $RAW/install.ps1 | iex")
-        else listOf("bash", "-c", "set -o pipefail; curl -fsSL $RAW/install.sh | bash")
+    val MODES = setOf("update", "repair", "rollback")
+    fun command(windows: Boolean = Os.windows, mode: String = "update"): List<String> {
+        require(mode in MODES) { "Unknown action" }
+        return if (windows) listOf("powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", "\$env:MAC_MODE='$mode'; irm $RAW/install.ps1 | iex")
+        else listOf("bash", "-c", "set -o pipefail; curl -fsSL $RAW/install.sh | MAC_MODE=$mode bash")
+    }
+    private val data get() = java.io.File(System.getProperty("user.home"), ".mobileaicoder")
+    fun history(): List<String> = java.io.File(data, "update-history.log").takeIf { it.isFile }?.readLines()?.takeLast(30)?.reversed().orEmpty()
+    fun previousVersion(): String? = java.io.File(data, "previous-version").takeIf { it.isFile }?.readText()?.trim()?.takeIf { it.isNotEmpty() }
 
     /** The installer runs on its own and closes this app when the download is complete, so a failed download changes nothing. */
-    fun start(cmd: List<String> = command()) {
+    fun start(cmd: List<String>? = null, mode: String = "update") {
+        val run = cmd ?: command(mode = mode)
         val log = java.io.File(System.getProperty("user.home"), ".mobileaicoder/update.log").also { it.parentFile.mkdirs() }
-        ProcessBuilder(cmd).redirectErrorStream(true).redirectOutput(log).redirectInput(ProcessBuilder.Redirect.from(java.io.File(if (Os.windows) "NUL" else "/dev/null"))).start()
+        ProcessBuilder(run).redirectErrorStream(true).redirectOutput(log).redirectInput(ProcessBuilder.Redirect.from(java.io.File(if (Os.windows) "NUL" else "/dev/null"))).start()
     }
 }

@@ -53,6 +53,8 @@ class DState(
 ) {
     private val json = Json { ignoreUnknownKeys = true; prettyPrint = true }
     private val configFile = File(dataDir, "config.json")
+    private val configCopy = File(dataDir, "config.json.bak")
+    @Volatile var configProblem: String? = null; private set
     private val chatsDir = File(homeDir, "chats").also { it.mkdirs() }
     private val projectsDir = File(homeDir, "projects").also { it.mkdirs() }
     val skillsDir = File(dataDir, "skills").also { it.mkdirs() }
@@ -68,15 +70,33 @@ class DState(
     val media = MediaStudio(File(homeDir, "media"), scope, mediaPollMs)
     @Volatile var updateInfo: Pair<String, String>? = null
     @Volatile private var config: Config = load()
+    val backups = Backups(File(dataDir, "backups"))
+    @Volatile var crashedBefore = false
+    private val broken = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()   // engines whose login failed when really used
+    fun loginBroken(id: String) = id in broken
+    private fun backupBeforeAi(s: DSession) {
+        if (s.kind != "code" || s.mode == Mode.PLAN) return
+        if (runCatching { backups.make(s.name, s.dir) }.getOrElse { AppLog.add("Backup failed: ${it.message}"); null } == null) s.log("No backup of this project (too big or not possible)")
+    }
     fun anyRunning() = local.isBusy() || installing() || media.anyRunning() || synchronized(this) { sessions.values.any { it.running } }
     val freeModel = "meta-llama/llama-3.3-70b-instruct:free"
 
     // ---------- config (keys are stored in a file only the current user can read) ----------
-    private fun load(): Config = runCatching { json.decodeFromString<Config>(configFile.readText()) }.getOrDefault(Config())
+    private fun load(): Config {
+        if (!configFile.isFile) return Config()
+        return runCatching { json.decodeFromString<Config>(configFile.readText()) }.getOrElse {
+            configProblem = "The settings file is damaged."; AppLog.add("config.json is damaged")
+            runCatching { configFile.copyTo(File(dataDir, "config.damaged.json"), true) }
+            runCatching { json.decodeFromString<Config>(configCopy.readText()) }.getOrDefault(Config())
+        }
+    }
+    @Synchronized fun restoreConfig() { val c = runCatching { json.decodeFromString<Config>(configCopy.readText()) }.getOrDefault(config); save(c); configProblem = null }
+    private fun private_(f: File) { runCatching { Files.setPosixFilePermissions(f.toPath(), PosixFilePermissions.fromString("rw-------")) } }
     @Synchronized private fun save(c: Config) {
         config = c; dataDir.mkdirs()
-        configFile.writeText(json.encodeToString(c))
-        runCatching { Files.setPosixFilePermissions(configFile.toPath(), PosixFilePermissions.fromString("rw-------")) }
+        val tmp = File(dataDir, "config.json.tmp"); tmp.writeText(json.encodeToString(c)); private_(tmp)   // written beside it and swapped in, so a crash cannot leave half a file
+        Files.move(tmp.toPath(), configFile.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        configCopy.writeText(json.encodeToString(c)); private_(configCopy)
     }
     fun cfg() = config
     fun setAutoEdit(on: Boolean) = save(config.copy(autoEdit = on))
@@ -144,6 +164,7 @@ class DState(
         s.job = scope.launch {
             val mark = s.history.size
             try {
+                backupBeforeAi(s)
                 val provider = FallbackProvider(order, onSwitch = { m -> s.log(m); if (s.kind == "code") s.lines += Line("tool", "↪ $m") }, onFail = { a, e -> markUnavailable(a, e) }, prepare = { a -> if (a.kind == ProviderKind.LOCAL_PHONE) s.action = "Thinking… (the first answer takes longer)" }, make = ::real)
                 val code = s.kind == "code"
                 val ws = Workspace(s.dir)
@@ -170,7 +191,7 @@ class DState(
                     s.lines += Line("summary", entry + "\n" + s.changed.joinToString(","))
                 }
             } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { s.lines += Line("error", (if (e is ProviderException) "No AI could answer: " else "Something went wrong: ") + e.message) }
+            catch (e: Exception) { AppLog.add("AI run: ${e.message}"); s.lines += Line("error", (if (e is ProviderException) "No AI could answer: " else "Something went wrong: ") + e.message) }
             finally {
                 if (s.history.lastOrNull() is Msg.Assistant && (s.history.last() as Msg.Assistant).toolCalls.isNotEmpty()) while (s.history.size > mark) s.history.removeAt(s.history.size - 1)
                 s.running = false; s.approval = null; s.action = ""
@@ -198,6 +219,7 @@ class DState(
         s.log("Engine: ${e.label} (${exe.name}); " + (if (s.kind == "chat") "chat only" else if (config.autoEdit && s.mode != Mode.PLAN) "may edit files" else "read-only plan") + if (again) "; continuing the chat" else "")
         s.job = scope.launch(Dispatchers.IO) {
             var produced = false
+            backupBeforeAi(s)
             val before = snapshot(s.dir)
             try {
                 val pb = ProcessBuilder(cmd).directory(s.dir).redirectErrorStream(false)
@@ -218,7 +240,8 @@ class DState(
                 }
                 if (e.id != "claude" && plain.isNotBlank()) { s.lines += Line("ai", plain.toString().trim()); produced = true }
                 val code = p.waitFor()
-                if (code == 0) runCatching { used.parentFile.mkdirs(); used.writeText("1") }
+                if (code == 0) { runCatching { used.parentFile.mkdirs(); used.writeText("1") }; broken.remove(e.id) }
+                else if (authProblem(errText.toString() + s.lines.lastOrNull()?.text.orEmpty())) { broken.add(e.id); readyEngines = readyEngines?.filter { it != e.id } }
                 if (s.kind == "code") { val after = snapshot(s.dir); s.changed += after.keys.filter { after[it] != before[it] }.sorted()   // also finds files made by a tool that does not report them
                 } else s.changed.clear()
                 if (code != 0 && s.job?.isActive == true) s.lines += Line("error", Engines.friendly(errText.toString().trim().ifBlank { "${e.label} stopped with code $code." }))
@@ -232,6 +255,30 @@ class DState(
             catch (ex: Exception) { s.lines += Line("error", "Could not start ${e.label}: ${ex.message}") }
             finally { s.process = null; s.running = false; s.action = ""; runCatching { SessionStore.save(s.dir, s.history, s.lines.map { StoredLine(it.kind, it.text) }) } }
         }
+    }
+
+    private fun authProblem(text: String) = text.lowercase().let { m -> listOf("not logged in", "/login", "please log in", "authentication_error", "invalid api key", "invalid x-api-key", "401", "oauth token").any { it in m } }
+
+    /** Really asks the tool one tiny question: the only proof that a login works. */
+    fun testEngine(id: String): String {
+        val e = Engines.byId(id) ?: throw IllegalArgumentException("Unknown engine")
+        val exe = Engines.find(e.command, engineDirs ?: Engines.defaultSearch()) ?: throw IllegalStateException("${e.label} is not installed yet.")
+        val dir = File(dataDir, "test").also { it.mkdirs() }; val out = File(dir, "answer.txt")
+        val pb = ProcessBuilder(Engines.launch(exe, Engines.runArgs(e, false, false, false, true))).directory(dir).redirectErrorStream(true).redirectOutput(out)
+        Engines.setup.addToPath(pb.environment()); if (e.id == "gemini") geminiKey()?.let { pb.environment()["GEMINI_API_KEY"] = it }
+        val p = pb.start(); runCatching { p.outputStream.use { it.write("Reply with the single word OK.".toByteArray()) } }
+        if (!p.waitFor(90, java.util.concurrent.TimeUnit.SECONDS)) { p.descendants().forEach { it.destroyForcibly() }; p.destroyForcibly(); throw IllegalStateException("${e.label} did not answer within 90 seconds") }
+        val text = out.readText()
+        if (p.exitValue() != 0 || "\"is_error\":true" in text) { if (authProblem(text)) broken.add(id); readyEngines = null; throw IllegalStateException("${e.label} could not answer: " + AppLog.clean(text).trim().takeLast(300)) }
+        broken.remove(id); engines(); return "${e.label} answered: the login works"
+    }
+
+    /** Saves a chat as a text file (Markdown) in the Downloads folder. */
+    fun export(s: DSession): File {
+        val dl = File(System.getProperty("user.home"), "Downloads").also { it.mkdirs() }
+        val f = File(dl, s.name + ".md")
+        f.writeText("# ${s.title}\n\n" + s.lines.filter { it.kind in setOf("user", "ai", "error") }.joinToString("\n\n") { (if (it.kind == "user") "**You:**" else if (it.kind == "ai") "**AI:**" else "**Error:**") + "\n\n" + it.text } + "\n")
+        return f
     }
 
     /** One click: gets Node.js if needed and installs the tool, all in the app's own folder. The page shows the progress. */
@@ -253,10 +300,10 @@ class DState(
         require(e.loginArgs.isNotEmpty()) { "${e.label} uses your Google Gemini key. Add it below under Google Gemini." }
         val dirs = engineDirs ?: Engines.defaultSearch()
         val exe = Engines.find(e.command, dirs) ?: throw IllegalStateException("${e.label} is not installed yet.")
-        engineLogin?.cancel(); engineLogin = EngineLogin(id, Engines.launch(exe, e.loginArgs)) { Engines.inspect(e, dirs).loggedIn == true }
+        broken.remove(id); engineLogin?.cancel(); engineLogin = EngineLogin(id, Engines.launch(exe, e.loginArgs)) { Engines.inspect(e, dirs).loggedIn == true }
     }
     private fun geminiKey() = config.accounts.firstOrNull { it.kind == ProviderKind.GEMINI && it.apiKey.isNotBlank() }?.apiKey
-    fun engineReady(i: EngineInfo): Boolean = i.path != null && (i.loggedIn ?: (geminiKey() != null || System.getenv("GEMINI_API_KEY") != null || File(System.getProperty("user.home"), ".gemini/oauth_creds.json").isFile))
+    fun engineReady(i: EngineInfo): Boolean = i.path != null && i.engine.id !in broken && (i.loggedIn ?: (geminiKey() != null || System.getenv("GEMINI_API_KEY") != null || File(System.getProperty("user.home"), ".gemini/oauth_creds.json").isFile))
 
     // ---------- websites made by the AI ----------
     private val sites = HashMap<String, com.mobileaicoder.share.LocalWebServer>()

@@ -67,21 +67,38 @@ private fun alreadyRunning(lock: File): String? {
     }.getOrNull()
 }
 
+/** Used by the updater right after installing: does this copy really start and serve its page? */
+fun selfTest(): Boolean = runCatching {
+    val tmp = java.nio.file.Files.createTempDirectory("mac-selftest").toFile()
+    try {
+        val server = DServer(DState(tmp, java.io.File(tmp, "home")), onQuit = {})
+        val c = URL("http://127.0.0.1:${server.port}/app.js").openConnection() as HttpURLConnection
+        c.setRequestProperty("Cookie", "mac=${server.token}"); val ok = c.responseCode == 200; server.stop(); ok
+    } finally { tmp.deleteRecursively() }
+}.getOrDefault(false)
+
 fun main(args: Array<String>) {
+    if ("--self-test" in args) { val ok = selfTest(); println(if (ok) "OK ${Version.current}" else "FAILED"); kotlin.system.exitProcess(if (ok) 0 else 1) }
     if ("--prepare-window" in args) { if (Launcher.appBrowser() == null) runCatching { WindowParts().fetch { println(it) } }.onFailure { println("The app will use your browser: ${it.message}") }; return }
     val dataDir = File(System.getProperty("user.home"), ".mobileaicoder").also { it.mkdirs() }
     val lock = File(dataDir, "running.url")
     val noBrowser = "--no-browser" in args
     if (!noBrowser) alreadyRunning(lock)?.let { println("Mobile AI Coder is already running; opening its window."); Launcher.openApp(it); return }
     val port = args.firstOrNull { it.startsWith("--port=") }?.substringAfter('=')?.toIntOrNull() ?: 0
-    val state = DState(dataDir)
-    val server = DServer(state, port = port)
+    AppLog.file = File(dataDir, "app.log")
+    Thread.setDefaultUncaughtExceptionHandler { t, e -> AppLog.add("Crash in ${t.name}: ${e.stackTraceToString().take(1500)}") }
+    Startup.mark("Program loaded")
+    val marker = File(dataDir, "open.marker"); val crashed = marker.isFile; marker.writeText("1")
+    Runtime.getRuntime().addShutdownHook(Thread { marker.delete() })
+    val state = DState(dataDir); state.crashedBefore = crashed; Startup.mark("Settings and chats ready")
+    val server = DServer(state, port = port); Startup.mark("Local server ready")
     runCatching { lock.writeText(server.url); lock.deleteOnExit() }
     println("Mobile AI Coder ${Version.current} is running. Your files are in ${state.homeDir}")
     println("If no window opened, open this link: ${server.url}")
     Thread { while (true) { Updates.check(state); Thread.sleep(6 * 3600_000L) } }.apply { isDaemon = true; start() }
     Thread { state.engines() }.apply { isDaemon = true; start() }   // so Chats knows at once that Claude Code is logged in
     val window = if (!noBrowser) Launcher.openApp(server.url, ownWindow = "--own-window" in args) else null
+    Startup.mark("Window opened")
     while (true) {
         if (window != null) window.waitFor(15, java.util.concurrent.TimeUnit.SECONDS) else Thread.sleep(15_000)
         if (window != null && !window.isAlive && !state.anyRunning()) { runCatching { lock.delete() }; server.stop(); return }

@@ -3,7 +3,7 @@ const $ = (s) => document.querySelector(s);
 const OR_MODELS = [['Claude Sonnet','anthropic/claude-sonnet-4.5'],['GPT','openai/gpt-4.1'],['Gemini Flash (cheap)','google/gemini-2.5-flash'],['DeepSeek (cheap)','deepseek/deepseek-chat'],['Llama 3.3 70B (free)','meta-llama/llama-3.3-70b-instruct:free']];
 const QUESTIONS = { chat: ['Explain how the internet works in simple words','Help me write a friendly message','Give me 5 ideas for a weekend project'], code: ['Make me a simple website about my hobby','Make a to-do list app I can open in the browser','Explain what is in this project'] };
 let S = null;                       // app state from the server
-let tab = 'chats';                  // chats | code | login | settings
+let tab = 'dash';                   // which page is shown
 let cur = { chats: null, code: null };
 let sess = null, sessJson = '';
 let loginProvider = null;
@@ -16,7 +16,7 @@ function h(tag, attrs, ...kids) {
     if (k === 'class') e.className = v; else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
     else if (v === true) e.setAttribute(k, ''); else if (v !== false && v != null) e.setAttribute(k, v);
   }
-  for (const c of kids.flat()) if (c != null && c !== false) e.append(c.nodeType ? c : document.createTextNode(String(c)));
+  for (const c of kids.flat(Infinity)) if (c != null && c !== false) e.append(c.nodeType ? c : document.createTextNode(String(c)));
   return e;
 }
 async function api(path, body) {
@@ -31,19 +31,12 @@ function modal(content) { const m = $('#modal'); m.replaceChildren(h('div', { cl
 function closeModal() { $('#modal').classList.remove('on'); }
 const kind = () => tab === 'code' ? 'code' : 'chat';
 
-// ---- text with code blocks, built with DOM nodes (never innerHTML) ----
-function fmt(text) {
-  const out = []; const parts = text.split('```');
-  parts.forEach((p, i) => { if (i % 2) out.push(h('pre', {}, p.replace(/^[a-zA-Z0-9_+-]*\n/, ''))); else if (p) out.push(p); });
-  return out;
-}
-
 async function refresh() { S = await api('/api/state'); renderSide(); if (['login', 'settings'].includes(tab)) renderMain(); }
 
 // ---- sidebar ----
 function renderSide() {
   const side = $('#side'); if (!S) return;
-  const nav = h('div', { class: 'nav' }, ['chats:Chats', 'code:Code', 'create:Create', 'login:Login', 'settings:More'].map(x => { const [id, label] = x.split(':'); return h('button', { class: tab === id ? 'on' : '', onclick: () => { tab = id; renderSide(); renderMain(); } }, label); }));
+  const nav = h('div', { class: 'nav' }, ['dash:Dashboard', 'chats:Chats', 'code:Code', 'local:Local AI', 'models:Model Library', 'projects:Projects', 'downloads:Downloads', 'create:Create', 'login:Login', 'updates:Update Center', 'diag:Diagnostics', 'settings:Settings'].map(x => { const [id, label] = x.split(':'); return h('button', { class: tab === id ? 'on' : '', onclick: () => { if (id === 'projects') P.project = null; go(id); } }, label); }));
   const kids = [h('div', { class: 'brand' }, 'Mobile AI Coder'), nav];
   if (S.update) kids.push(h('div', { class: 'card', style: 'margin:0 4px 8px' }, h('strong', {}, 'New version ' + S.update.version), h('span', { class: 'muted' }, S.update.notes), h('button', { class: 'primary', onclick: updateNow }, 'Update now')));
   if (tab === 'chats') {
@@ -57,13 +50,15 @@ function renderSide() {
   side.replaceChildren(...kids);
 }
 async function newChat() { const s = await api('/api/session/create', { kind: 'chat' }); cur.chats = s.name; await refresh(); openSession('chat', s.name); }
-async function newProject() { const name = prompt('Name of the new project', 'my-project'); if (!name) return; const s = await api('/api/session/create', { kind: 'code', name }); cur.code = s.name; await refresh(); openSession('code', s.name); }
+async function newProject() { const name = prompt('Name of the new project', 'my-project'); if (!name) return; const s = await api('/api/session/create', { kind: 'code', name }); cur.code = s.name; tab = 'code'; await refresh(); openSession('code', s.name); }
 async function del(k, name) { if (!confirm('Delete this ' + (k === 'code' ? 'project and its files' : 'chat') + '?')) return; await api('/api/session/delete', { kind: k, name }); if (cur[k === 'code' ? 'code' : 'chats'] === name) cur[k === 'code' ? 'code' : 'chats'] = null; sess = null; await refresh(); renderMain(); }
 function openSession(k, name) { cur[k === 'code' ? 'code' : 'chats'] = name; sess = null; sessJson = ''; renderSide(); renderMain(); poll(); }
 
 // ---- main area ----
 function renderMain() {
   if (!S) return;
+  const pages = { dash: renderDash, local: renderLocal, models: renderModels, projects: renderProjects, downloads: renderDownloads, updates: renderUpdates, diag: renderDiag };
+  if (pages[tab]) return pages[tab]();
   if (tab === 'login') return renderLogin();
   if (tab === 'create') return renderCreate();
   if (tab === 'settings') return renderSettings();
@@ -78,10 +73,13 @@ function renderMain() {
   const head = h('div', { class: 'head' }, h('h2', { id: 'title' }, name), aiSel);
   if (tab === 'code') { const eng = h('select', { id: 'engine', title: 'Which AI tool does the work', onchange: async (e) => { try { await api('/api/session/engine', { kind: 'code', name, engine: e.target.value }); if (sess) sess.engine = e.target.value; fillEngine(e.target); } catch (er) { toast(er.message); } } }); fillEngine(eng); head.append(eng); if (!E.length) loadEngines(); }
   if (tab === 'code') head.append(h('label', { class: 'row muted' }, h('input', { type: 'checkbox', id: 'plan', onchange: (e) => api('/api/session/mode', { kind: 'code', name, plan: e.target.checked }) }), 'Plan only'), h('button', { class: 'ghost', onclick: () => api('/api/folder', { kind: 'code', name }).then(r => toast('Folder: ' + r.path)) }, 'Open folder'));
+  if (tab === 'code') head.append(h('button', { class: 'ghost', onclick: () => { P.project = name; go('projects'); } }, 'Files and tools'));
+  head.append(h('button', { class: 'ghost', onclick: () => tryApi('/api/x/export', { kind: kind(), name }).then(r => r && toast('Saved: ' + r.path)) }, 'Export'));
   const msgs = h('div', { id: 'msgs' });
-  const comp = h('div', { id: 'composer' }, h('textarea', { id: 'input', placeholder: tab === 'code' ? 'Describe what to build or fix…' : 'Message…', onkeydown: (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }, oninput: (e) => { e.target.style.height = '46px'; e.target.style.height = Math.min(160, e.target.scrollHeight) + 'px'; } }), h('button', { class: 'primary', id: 'sendbtn', onclick: send }, 'Send'));
-  main.replaceChildren(head, msgs, h('div', { id: 'status', class: 'status' }), comp);
-  sessJson = ''; paint(); $('#input').focus();
+  const pick = h('input', { type: 'file', multiple: true, style: 'display:none', onchange: (e) => addFiles(e.target) });
+  const comp = h('div', { id: 'composer' }, pick, h('button', { class: 'ghost', title: 'Add text or code files', onclick: () => pick.click() }, '📎'), h('textarea', { id: 'input', placeholder: tab === 'code' ? 'Describe what to build or fix…' : 'Message…', onkeydown: (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }, oninput: (e) => { e.target.style.height = '46px'; e.target.style.height = Math.min(160, e.target.scrollHeight) + 'px'; } }), h('button', { class: 'primary', id: 'sendbtn', onclick: send }, 'Send'));
+  main.replaceChildren(head, msgs, h('div', { id: 'status', class: 'status' }), h('div', { id: 'attached', class: 'row' }), comp);
+  sessJson = ''; paintAttached(); paint(); $('#input').focus();
 }
 function fillEngine(sel) {
   const keep = sess ? sess.engine : 'builtin'; sel.replaceChildren(h('option', { value: 'builtin' }, 'Engine: built-in AI'));
@@ -98,7 +96,7 @@ async function chooseAi() {
 async function send() {
   const name = cur[tab === 'code' ? 'code' : 'chats']; const ta = $('#input'); const text = ta.value.trim(); if (!text || !name) return;
   ta.value = ''; ta.style.height = '46px';
-  try { await api('/api/session/send', { kind: kind(), name, text }); } catch (e) { toast(e.message); ta.value = text; }
+  try { await api('/api/session/send', { kind: kind(), name, text: withFiles(text) }); attached = []; paintAttached(); } catch (e) { toast(e.message); ta.value = text; }
   poll();
 }
 async function stop() { await api('/api/session/stop', { kind: kind(), name: cur[tab === 'code' ? 'code' : 'chats'] }); }
@@ -115,7 +113,7 @@ function paint() {
       kids.push(h('div', { class: 'summary' }, h('strong', {}, '✓ Done — ' + files.length + ' file' + (files.length === 1 ? '' : 's') + ' in your project'), h('code', {}, files.slice(0, 8).join('\n') + (files.length > 8 ? '\n… and ' + (files.length - 8) + ' more' : '')),
         h('div', { class: 'row' }, entry && h('button', { class: 'primary', onclick: () => openAsync(async () => (await api('/api/website', { name: sess.name, entry })).url) }, 'Open website'), h('button', { class: 'ghost', onclick: () => api('/api/folder', { kind: 'code', name: sess.name }).then(r => toast('Folder: ' + r.path)) }, 'Open folder')),
         h('span', { class: 'muted' }, 'All files are in: ' + S.home + '/projects/' + sess.name))); return; }
-    kids.push(h('div', { class: 'msg ' + l.k }, fmt(l.t)));
+    kids.push(l.k === 'ai' ? h('div', { class: 'msg ai' }, markdown(l.t), h('button', { class: 'link copy', onclick: () => copyText(l.t) }, 'Copy')) : h('div', { class: 'msg ' + l.k }, l.k === 'user' ? markdown(l.t) : l.t));
   });
   msgs.replaceChildren(...kids); if (nearBottom) msgs.scrollTop = msgs.scrollHeight;
   const st = $('#status'); if (st) st.replaceChildren(...(sess.running ? [h('div', { class: 'spin' }), sess.action || 'Working…'] : []));
@@ -187,7 +185,8 @@ function paintEngines() {   // only this part of the page is redrawn, so a key y
     kids.push(h('div', { class: 'card' }, h('div', { class: 'row' }, h('strong', {}, e.label), e.installed ? h('span', { class: 'good' }, 'Installed') : h('span', { class: 'muted' }, 'Not installed'),
         e.installed && (e.loggedIn ? h('span', { class: 'good' }, '· Logged in ✓') : h('span', { class: 'warn' }, '· Not logged in')), h('span', { style: 'flex:1' }), h('button', { class: 'link', onclick: () => openLink(e.site) }, 'About')),
       h('div', { class: 'row' }, !e.installed && h('button', { class: 'primary', disabled: !!installBusy(e), onclick: async () => { try { await api('/api/engine/install', { id: e.id }); watchInstall(); } catch (er) { toast(er.message); } } }, installBusy(e) ? 'Installing…' : 'Install'),
-        e.installed && !waiting && h('button', { class: e.loggedIn ? 'ghost' : 'primary', onclick: () => startLogin(e) }, e.loggedIn ? 'Log in again' : e.ownLogin ? 'Log in' : 'Add Google key')),
+        e.installed && !waiting && h('button', { class: e.loggedIn ? 'ghost' : 'primary', onclick: () => startLogin(e) }, e.loggedIn ? 'Log in again' : e.ownLogin ? 'Log in' : 'Add Google key'),
+        e.installed && !waiting && h('button', { class: 'ghost', onclick: async (ev) => { ev.target.disabled = true; ev.target.textContent = 'Testing…'; const r = await tryApi('/api/x/engine/test', { id: e.id }); if (r) toast(r.message); await loadEngines(); await refresh(); } }, 'Test the login')),
       waiting && h('div', { class: 'row' }, h('div', { class: 'spin' }), h('span', {}, l.message)),
       waiting && l.url && h('div', { class: 'row' }, h('span', { class: 'muted' }, 'No page opened?'), h('button', { class: 'ghost', onclick: () => openLink(l.url) }, 'Open login page'), h('button', { class: 'link', onclick: () => api('/api/engine/login/cancel', {}).then(pollEngineLogin) }, 'Cancel')),
       waiting && l.url && h('div', { class: 'row' }, code, h('button', { class: 'ghost', onclick: () => api('/api/engine/login/code', { code: code.value }).then(pollEngineLogin).catch(er => toast(er.message)) }, 'Send code')),
@@ -220,7 +219,10 @@ function watchLogin() {
 }
 async function updateNow() {
   try { await api('/api/update', {}); } catch (e) { return toast(e.message); }
-  modal([h('h3', {}, 'Updating…'), h('div', { class: 'row' }, h('div', { class: 'spin' }), h('span', { id: 'upd' }, 'The new version is being downloaded. The app closes and opens again by itself.'))]);
+  updateWait();
+}
+function updateWait() {
+  modal([h('h3', {}, 'Working…'), h('div', { class: 'row' }, h('div', { class: 'spin' }), h('span', { id: 'upd' }, 'The new version is being downloaded. The app closes and opens again by itself.'))]);
   const start = Date.now(), t = setInterval(async () => {
     try { await api('/api/state'); if (Date.now() - start > 240000) { clearInterval(t); closeModal(); toast('The update did not work. Check your internet and try again.'); } }
     catch (e) { clearInterval(t); $('#upd').textContent = 'Almost done: the new version opens in a new window. You can close this one.'; window.close(); }
@@ -266,11 +268,11 @@ setInterval(pollMedia, 2000);
 
 // ---- settings ----
 function renderSettings() {
-  $('#main').replaceChildren(h('div', { class: 'page' }, h('h1', {}, 'More'),
+  $('#main').replaceChildren(h('div', { class: 'page' }, h('h1', {}, 'Settings'),
     h('div', { class: 'card' }, h('div', { class: 'sw' }, h('span', {}, 'Let the AI edit files without asking (you can always look at the files afterwards)'), h('input', { type: 'checkbox', checked: S.autoEdit, onchange: (e) => api('/api/settings', { autoEdit: e.target.checked }).then(refresh) }))),
     h('div', { class: 'card' }, h('strong', {}, 'Your files'), h('span', { class: 'muted' }, 'Everything the AI makes is in this folder: ' + S.home), h('span', { class: 'muted' }, 'Chats: ' + S.home + '/chats · Projects: ' + S.home + '/projects')),
     h('div', { class: 'card' }, h('strong', {}, 'AI on your own computer'), h('span', { class: 'muted' }, 'Download one with one click in the Login tab. Do you already use Ollama or LM Studio? You can add those there too.')),
     h('div', { class: 'card' }, h('strong', {}, 'Mobile AI Coder for desktop ' + S.version + ' · ' + S.os), h('span', { class: 'muted' }, 'Same AI core as the Android app. Your keys are stored in ~/.mobileaicoder/config.json, readable only by your user account.'), h('div', { class: 'row' }, S.update ? h('button', { class: 'primary', onclick: updateNow }, 'Update to ' + S.update.version) : h('button', { class: 'ghost', onclick: checkUpdate }, 'Check for updates'), h('button', { class: 'ghost', onclick: () => { if (confirm('Quit Mobile AI Coder?')) api('/api/quit', {}).then(() => document.body.textContent = 'Closed. You can close this window.'); } }, 'Quit the app')))));
 }
 
-(async () => { try { await refresh(); renderMain(); } catch (e) { document.body.textContent = 'Could not reach the app: ' + e.message; } })();
+(async () => { try { await refresh(); renderMain(); requestAnimationFrame(() => api('/api/x/ui-ready', {}).catch(() => {})); } catch (e) { document.body.textContent = 'Could not reach the app: ' + e.message; } })();

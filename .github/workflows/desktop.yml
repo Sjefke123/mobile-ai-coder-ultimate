@@ -1,0 +1,57 @@
+name: Desktop
+# Tests the computer app and really installs, repairs and rolls back the committed packages on Windows, Linux and both kinds of Mac.
+on:
+  push:
+    branches: [main]
+    paths: ['desktop/**', 'releases/desktop/**', 'releases/desktop.json', 'install.sh', 'install.ps1', '.github/workflows/desktop.yml']
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - run: ./gradlew --no-daemon :desktop:test
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Clean install, update, rollback, repair, damaged download
+        run: |
+          set -e
+          export MAC_BASE="file://$PWD/releases/desktop" MAC_NO_START=1
+          bash install.sh
+          bash install.sh
+          bash install.sh rollback
+          bash install.sh repair
+          cat "$HOME/.mobileaicoder/update-history.log"
+          mkdir -p bad && cp releases/desktop/SHA256SUMS.txt bad/ && for f in releases/desktop/*.{zip,gz}; do echo broken > "bad/$(basename "$f")"; done
+          if MAC_BASE="file://$PWD/bad" bash install.sh repair; then echo "a damaged download was installed"; exit 1; fi
+          bash install.sh repair
+  install-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Clean install, update, rollback, repair (Windows PowerShell 5.1)
+        shell: powershell
+        run: |
+          $env:MAC_BASE = ([Uri](Join-Path $PWD 'releases/desktop')).AbsoluteUri; $env:MAC_NO_START = '1'; $env:MAC_STRICT = '1'
+          foreach ($m in 'update', 'update', 'rollback', 'repair') { $env:MAC_MODE = $m; powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1; if ($LASTEXITCODE -ne 0) { throw "$m failed" } }
+          Get-Content "$HOME/.mobileaicoder/update-history.log"
+  release:
+    needs: [test, install, install-windows]
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Publish a GitHub Release for a new version that passed all tests
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          V=$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' releases/desktop.json)
+          gh release view "desktop-v$V" >/dev/null 2>&1 && { echo "desktop-v$V is already released"; exit 0; }
+          gh release create "desktop-v$V" releases/desktop/* --title "Desktop $V" --notes "$(sed -n 's/.*"notes": *"\([^"]*\)".*/\1/p' releases/desktop.json)" --latest=false

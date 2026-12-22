@@ -12,8 +12,8 @@ pack() {
   local t=$1 w="$OUT/work-$1" rt
   mkdir -p "$w"
   case $t in
-    mac-*) local app="$w/Mobile AI Coder.app/Contents"; mkdir -p "$app/MacOS" "$app/Resources"; rt="$app/Resources/runtime"; cp "$JAR" "$app/Resources/app.jar" ;;
-    *) mkdir -p "$w/MobileAICoder"; rt="$w/MobileAICoder/runtime"; cp "$JAR" "$w/MobileAICoder/app.jar" ;;
+    mac-*) local app="$w/Mobile AI Coder.app/Contents"; mkdir -p "$app/MacOS" "$app/Resources"; rt="$app/Resources/runtime"; cp "$JAR" "$app/Resources/app.jar"; echo "$V" > "$app/Resources/VERSION" ;;
+    *) mkdir -p "$w/MobileAICoder"; rt="$w/MobileAICoder/runtime"; cp "$JAR" "$w/MobileAICoder/app.jar"; echo "$V" > "$w/MobileAICoder/VERSION" ;;
   esac
   "$JLINK" --module-path "$(home "$t")/jmods" --add-modules "$MODS" --strip-java-debug-attributes --no-header-files --no-man-pages --compress zip-6 --output "$rt"
   case $t in mac-*)   # jlink takes differently signed copies; use the publisher's signed and notarized files (same build) instead
