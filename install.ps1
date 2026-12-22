@@ -10,7 +10,7 @@
   $tmp = Join-Path ([IO.Path]::GetTempPath()) ('mac-' + [guid]::NewGuid()); New-Item -ItemType Directory $tmp | Out-Null
 
   function VersionOf($d) { $f = Join-Path $d 'VERSION'; if (Test-Path $f) { (Get-Content $f -Raw).Trim() } else { '' } }
-  function History($t) { Add-Content (Join-Path $data 'update-history.log') ((Get-Date -Format 'yyyy-MM-dd HH:mm') + "  $t") }
+  function Write-UpdateLog($t) { Add-Content (Join-Path $data 'update-history.log') ((Get-Date -Format 'yyyy-MM-dd HH:mm') + "  $t") }
   function Healthy($d) {
     $p = Start-Process (Join-Path $d 'runtime\bin\java.exe') ('-jar "' + (Join-Path $d 'app.jar') + '" --self-test') -PassThru -WindowStyle Hidden
     $null = $p.Handle
@@ -56,7 +56,7 @@
       if (Test-Path $dir) { Move-Item $dir $swap }
       Move-Item $prev $dir; if (Test-Path $swap) { Move-Item $swap $prev }
       Set-Content (Join-Path $data 'previous-version') (VersionOf $prev)
-      History "rollback $old -> $(VersionOf $dir)  ok"
+      Write-UpdateLog "rollback $old -> $(VersionOf $dir)  ok"
       Finish; Write-Host 'Done! You are back on the previous version.'; return
     }
 
@@ -97,9 +97,9 @@
     }
     if (Test-Path $prev) { Set-Content (Join-Path $data 'previous-version') $(if ($old) { $old } else { 'older' }) }
     Remove-Item (Join-Path $cache '*') -Force -ErrorAction SilentlyContinue
-    History "$mode $(if ($old) { $old } else { 'new' }) -> $(VersionOf $dir)  ok"
+    Write-UpdateLog "$mode $(if ($old) { $old } else { 'new' }) -> $(VersionOf $dir)  ok"
     Finish
     Write-Host "3/3  Done! 'Mobile AI Coder' is on your desktop and in the Start menu."
-  } catch { History "failed: $($_.Exception.Message)"; Write-Host "Not installed: $($_.Exception.Message)" -ForegroundColor Red; if ($env:MAC_STRICT) { exit 1 } }
+  } catch { Write-UpdateLog "failed: $($_.Exception.Message)"; Write-Host "Not installed: $($_.Exception.Message)" -ForegroundColor Red; if ($env:MAC_STRICT) { exit 1 } }
   finally { Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue }
 }
