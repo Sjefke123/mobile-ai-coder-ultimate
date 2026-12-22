@@ -25,7 +25,7 @@ class ShellService : IShellService.Stub() {
 internal fun runCommand(argv: List<String>, timeoutSec: Long): String {
     val p = ProcessBuilder(argv).redirectErrorStream(true).start()
     val out = StringBuilder()
-    val t = Thread { p.inputStream.bufferedReader().useLines { ls -> ls.forEach { if (out.length < 50_000) out.appendLine(it) } } }.apply { start() }
+    val t = com.mobileaicoder.util.daemon("adb-reader") { p.inputStream.bufferedReader().useLines { ls -> ls.forEach { if (out.length < 50_000) out.appendLine(it) } } }
     if (!p.waitFor(timeoutSec, TimeUnit.SECONDS)) { p.destroyForcibly(); out.appendLine("[killed: timeout after ${timeoutSec}s]") }
     t.join(2000)
     return out.toString().trimEnd()

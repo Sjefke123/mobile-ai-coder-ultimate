@@ -247,7 +247,7 @@ private fun SkillsScreen(s: AppState) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(url, { url = it }, label = { Text("https://github.com/…/SKILL.md") }, singleLine = true, modifier = Modifier.weight(1f))
-                TextButton(onClick = { Thread { runCatching { sm.installFromUrl(url) }.onSuccess { s.notice = "Installed ${it.name}"; url = "" }.onFailure { e -> s.notice = "Install failed: ${e.message?.take(120)}" }; tick++ }.start() }, enabled = url.startsWith("https://")) { Text("Install") }
+                TextButton(onClick = { com.mobileaicoder.util.daemon("skill") { runCatching { sm.installFromUrl(url) }.onSuccess { s.notice = "Installed ${it.name}"; url = "" }.onFailure { e -> s.notice = "Install failed: ${e.message?.take(120)}" }; tick++ } }, enabled = url.startsWith("https://")) { Text("Install") }
             }
         }
         item { Text("Create skill", style = MaterialTheme.typography.titleSmall) }

@@ -267,6 +267,7 @@ private fun AgentScreen(s: AppState, kind: Session.Kind) {
             if (sess != null) IconButton(onClick = { if (sess.kind == Session.Kind.CHAT) s.createChat() else s.newSession(sess) }) { Icon(Icons.Default.AddComment, "New chat") }
             if (sess?.kind == Session.Kind.CODE) IconButton(onClick = { s.undo() }) { Icon(Icons.AutoMirrored.Filled.Undo, "Undo last file change") }
         }
+        Text("AI: ${s.aiLabel(kind)}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp), maxLines = 1)
         if (sess != null) Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Box {
                 AssistChip(onClick = { personaMenu = true }, label = { Text(Personas.find(sess.persona, s.customPersonas.toList())?.label ?: "Persona: default", maxLines = 1) }, leadingIcon = { Icon(Icons.Default.Person, null, Modifier.size(18.dp)) })

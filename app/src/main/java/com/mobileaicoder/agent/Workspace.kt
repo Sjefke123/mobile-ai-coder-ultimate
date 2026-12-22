@@ -87,8 +87,7 @@ class Workspace(root: File) {
     fun run(command: String, timeoutSec: Long = 60): String {
         val p = ProcessBuilder("sh", "-c", command).directory(root).redirectErrorStream(true).start()
         val out = StringBuilder()
-        val reader = Thread { p.inputStream.bufferedReader().useLines { ls -> ls.forEach { if (out.length < 20_000) out.appendLine(it) } } }
-        reader.start()
+        val reader = com.mobileaicoder.util.daemon("cmd-reader") { p.inputStream.bufferedReader().useLines { ls -> ls.forEach { if (out.length < 20_000) out.appendLine(it) } } }
         val done = p.waitFor(timeoutSec, TimeUnit.SECONDS)
         if (!done) { p.destroyForcibly(); out.appendLine("[killed: timeout after ${timeoutSec}s]") }
         reader.join(2000)

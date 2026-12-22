@@ -12,8 +12,8 @@ android {
         applicationId = "com.mobileaicoder.ultimate"
         minSdk = 26
         targetSdk = 35
-        versionCode = 8
-        versionName = "0.7.1"
+        versionCode = 9
+        versionName = "0.7.2"
     }
     // Fixed signing key so that in-app updates install over the previous version. This is the standard
     // public Android *debug* key: fine for sideloading/testing, replace with your own keystore before publishing.

@@ -17,6 +17,7 @@ object CrashReporter {
     fun install(ctx: Context) {
         val old = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { t, e ->
+            if (t.name.startsWith("bg-")) return@setDefaultUncaughtExceptionHandler   // helper threads must never take the app down
             runCatching { file(ctx).writeText("${stamp()}  thread ${t.name}\n${e.stackTraceToString().take(6000)}") }
             old?.uncaughtException(t, e)
         }

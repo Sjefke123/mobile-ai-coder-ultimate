@@ -5,8 +5,10 @@
 An Android app that runs a tool-using AI coding agent directly on your phone — no computer needed.
 Kotlin + Jetpack Compose, warm Claude-style design (terracotta accent, light and dark).
 
-**Download (Android):** [mobile-ai-coder-v0.7.1.apk](https://github.com/Sjefke123/mobile-ai-coder-ultimate/raw/main/releases/mobile-ai-coder-v0.7.1.apk) — open it on your phone and allow "install unknown apps". (Debug-signed build.)
+**Download (Android):** [mobile-ai-coder-v0.7.2.apk](https://github.com/Sjefke123/mobile-ai-coder-ultimate/raw/main/releases/mobile-ai-coder-v0.7.2.apk) — open it on your phone and allow "install unknown apps". (Debug-signed build.)
 
+> **v0.7.2:** fixed the crash when the on-phone model stops/switches (a helper thread died with “read interrupted by close()”; every helper thread is now crash-proof), Web tab rebuilt around one WebView (no more blank pages; recovers if the page process dies), model downloads retry, check free storage and explain HTTP errors, the chat header names the AI/model in use.
+>
 > **v0.7.1:** rebuilt Web tab (pages stay loaded, phone Back button, uploads, downloads, camera/mic for sites, login pop-ups), crash/exit report shown at next start, safer background service, local AI picks a chat model for Chats and a coder model for Code (7B on 12 GB+ phones), lower temperature, stricter “do not guess” prompt, warning for small models.
 >
 > **v0.7.0:** new layout (Chats default · Code with Files inside · Web · More as a grouped menu), real ADB terminal with suggestions (Shizuku / root / network / USB), GPU build of the local model (experimental, falls back to CPU), fix for the `--mlock` start error, “Ask AI” on any web page.

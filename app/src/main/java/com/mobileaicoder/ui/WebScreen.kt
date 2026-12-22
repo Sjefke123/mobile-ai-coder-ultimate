@@ -46,19 +46,28 @@ fun normalizeAddress(input: String): String {
     }
 }
 
-/** Web pages live here so they stay loaded (and logged in) when the user switches tabs. */
+/** The single WebView lives here so the page (and login) stays when the user switches tabs. */
 class WebHolder {
-    val views = mutableMapOf<String, WebView>()
-    val urls = mutableStateMapOf<String, String>()
-    val progress = mutableStateMapOf<String, Int>()
-    val errors = mutableStateMapOf<String, String>()
+    var view: WebView? = null
+    var site by mutableIntStateOf(0)
+    var url by mutableStateOf("")
+    var progress by mutableIntStateOf(100)
+    var error by mutableStateOf<String?>(null)
+    var generation by mutableIntStateOf(0)            // bumped when the WebView had to be rebuilt
+    val lastUrl = mutableMapOf<String, String>()      // last page per site, so switching sites feels like separate tabs
     var chooser: ((Intent) -> Unit)? = null
     var fileCallback: ValueCallback<Array<Uri>>? = null
     var requestPerm: ((Array<String>, (Boolean) -> Unit) -> Unit)? = null
+
+    fun openSite(i: Int) {
+        lastUrl[WEB_SITES[site].first] = url.ifBlank { WEB_SITES[site].second }
+        site = i; error = null; progress = 0
+        view?.loadUrl(lastUrl[WEB_SITES[i].first] ?: WEB_SITES[i].second)
+    }
 }
 
 @SuppressLint("SetJavaScriptEnabled")
-private fun createWebView(ctx: Context, key: String, home: String, h: WebHolder, s: AppState): WebView = WebView(ctx).apply {
+private fun createWebView(ctx: Context, h: WebHolder, s: AppState): WebView = WebView(ctx).apply {
     val wv = this
     val st = settings
     st.javaScriptEnabled = true; st.domStorageEnabled = true; st.databaseEnabled = true
@@ -96,14 +105,19 @@ private fun createWebView(ctx: Context, key: String, home: String, h: WebHolder,
             }
             return false
         }
-        override fun onPageStarted(v: WebView, url: String?, favicon: Bitmap?) { h.errors.remove(key); url?.let { h.urls[key] = it } }
-        override fun doUpdateVisitedHistory(v: WebView, url: String?, isReload: Boolean) { url?.let { h.urls[key] = it } }
+        override fun onPageStarted(v: WebView, url: String?, favicon: Bitmap?) { h.error = null; url?.let { h.url = it } }
+        override fun doUpdateVisitedHistory(v: WebView, url: String?, isReload: Boolean) { url?.let { h.url = it; h.lastUrl[WEB_SITES[h.site].first] = it } }
+        // if the page's renderer process dies Android would otherwise close the whole app (or show a black screen): rebuild the WebView
+        override fun onRenderProcessGone(v: WebView, detail: RenderProcessGoneDetail): Boolean {
+            (v.parent as? ViewGroup)?.removeView(v); v.destroy(); h.view = null; h.generation++
+            s.notice = "The page ran out of memory and was reloaded"; return true
+        }
         override fun onPageFinished(v: WebView, url: String?) { CookieManager.getInstance().flush() }
-        override fun onReceivedError(v: WebView, req: WebResourceRequest, err: WebResourceError) { if (req.isForMainFrame) h.errors[key] = err.description.toString() }
+        override fun onReceivedError(v: WebView, req: WebResourceRequest, err: WebResourceError) { if (req.isForMainFrame) h.error = err.description.toString() }
     }
 
     webChromeClient = object : WebChromeClient() {
-        override fun onProgressChanged(v: WebView, p: Int) { h.progress[key] = p }
+        override fun onProgressChanged(v: WebView, p: Int) { h.progress = p }
 
         override fun onShowFileChooser(w: WebView, cb: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
             h.fileCallback?.onReceiveValue(null); h.fileCallback = cb
@@ -128,15 +142,14 @@ private fun createWebView(ctx: Context, key: String, home: String, h: WebHolder,
             (resultMsg.obj as WebView.WebViewTransport).webView = temp; resultMsg.sendToTarget(); return true
         }
     }
-    loadUrl(home)
+    setBackgroundColor(android.graphics.Color.TRANSPARENT)
 }
 
 @Composable
 fun WebScreen(s: AppState, h: WebHolder, goChat: () -> Unit) {
     val ctx = LocalContext.current
-    var site by remember { mutableIntStateOf(0) }
-    val key = WEB_SITES[site].first
-    val view = h.views.getOrPut(key) { createWebView(ctx, key, WEB_SITES[site].second, h, s) }
+    @Suppress("UNUSED_VARIABLE") val gen = h.generation          // re-read when the WebView was rebuilt
+    val view = h.view ?: createWebView(ctx, h, s).also { v -> h.view = v; v.loadUrl(h.lastUrl[WEB_SITES[h.site].first] ?: WEB_SITES[h.site].second) }
     var address by remember { mutableStateOf("") }
     var focused by remember { mutableStateOf(false) }
     var ask by remember { mutableStateOf<Pair<String, String>?>(null) }
@@ -153,16 +166,14 @@ fun WebScreen(s: AppState, h: WebHolder, goChat: () -> Unit) {
         onDispose { CookieManager.getInstance().flush() }
     }
 
-    val url = h.urls[key]
-    LaunchedEffect(url, site) { if (!focused) address = url ?: "" }
-    val canBack = remember(url, site) { view.canGoBack() }
+    LaunchedEffect(h.url, h.site) { if (!focused) address = h.url }
+    val canBack = remember(h.url) { view.canGoBack() }
     BackHandler(enabled = canBack) { view.goBack() }
-    val progress = h.progress[key] ?: 100
-    val error = h.errors[key]
+    val browse = { Intent(Intent.ACTION_VIEW, Uri.parse(view.url ?: WEB_SITES[h.site].second)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
 
     Column(Modifier.fillMaxSize()) {
         LazyRow(Modifier.padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            items(WEB_SITES.size) { i -> FilterChip(site == i, { site = i }, label = { Text(WEB_SITES[i].first, fontSize = 12.sp) }) }
+            items(WEB_SITES.size) { i -> FilterChip(h.site == i, { h.openSite(i) }, label = { Text(WEB_SITES[i].first, fontSize = 12.sp) }) }
         }
         OutlinedTextField(address, { address = it }, singleLine = true, placeholder = { Text("Type an address or search", fontSize = 13.sp) },
             modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp).onFocusChanged { focused = it.isFocused },
@@ -171,8 +182,8 @@ fun WebScreen(s: AppState, h: WebHolder, goChat: () -> Unit) {
         Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = { if (view.canGoBack()) view.goBack() }) { Text("Back") }
             TextButton(onClick = { if (view.canGoForward()) view.goForward() }) { Text("Forward") }
-            TextButton(onClick = { if (progress < 100) view.stopLoading() else view.reload() }) { Text(if (progress < 100) "Stop" else "Reload") }
-            TextButton(onClick = { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(view.url ?: WEB_SITES[site].second)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }) { Text("Browser") }
+            TextButton(onClick = { if (h.progress < 100) view.stopLoading() else view.reload() }) { Text(if (h.progress < 100) "Stop" else "Reload") }
+            TextButton(onClick = { ctx.startActivity(browse()) }) { Text("Browser") }
             TextButton(onClick = {
                 view.evaluateJavascript("(function(){var s=window.getSelection().toString();return s&&s.length>20?s:(document.body?document.body.innerText:'')})()") { raw ->
                     val text = runCatching { (Json.parseToJsonElement(raw) as JsonPrimitive).content }.getOrDefault("")
@@ -180,17 +191,17 @@ fun WebScreen(s: AppState, h: WebHolder, goChat: () -> Unit) {
                 }
             }) { Text("Ask AI") }
         }
-        if (progress < 100) LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth())
+        if (h.progress < 100) LinearProgressIndicator(progress = { h.progress / 100f }, modifier = Modifier.fillMaxWidth())
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            key(site) {
-                AndroidView(modifier = Modifier.fillMaxSize(), factory = { (view.parent as? ViewGroup)?.removeView(view); view })
-            }
-            if (error != null) Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("This page could not be loaded", style = MaterialTheme.typography.titleMedium)
-                Text(error, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 12.dp)) {
-                    Button(onClick = { h.errors.remove(key); view.reload() }) { Text("Try again") }
-                    OutlinedButton(onClick = { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(view.url ?: WEB_SITES[site].second)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }) { Text("Open in browser") }
+            AndroidView(modifier = Modifier.fillMaxSize(), factory = { (view.parent as? ViewGroup)?.removeView(view); view }, update = { it.onResume(); it.requestLayout() })
+            h.error?.let { err ->
+                Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("This page could not be loaded", style = MaterialTheme.typography.titleMedium)
+                    Text(err, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 12.dp)) {
+                        Button(onClick = { h.error = null; view.reload() }) { Text("Try again") }
+                        OutlinedButton(onClick = { ctx.startActivity(browse()) }) { Text("Open in browser") }
+                    }
                 }
             }
         }

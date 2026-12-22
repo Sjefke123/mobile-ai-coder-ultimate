@@ -52,16 +52,38 @@ object LocalModels {
     fun looksLikeGguf(f: File): Boolean = f.isFile && f.length() > 4 && f.inputStream().use { i -> ByteArray(4).also { i.read(it) }.decodeToString() == "GGUF" }
 }
 
-/** Resumable model download (HTTP Range). Writes to `<dest>.part` and renames when complete and valid. */
+/** Resumable model download (HTTP Range) with automatic retries. Writes to `<dest>.part` and renames when complete and valid. */
 class ModelDownloader(private val client: OkHttpClient = OkHttpClient.Builder().readTimeout(60, TimeUnit.SECONDS).build()) {
-    fun download(url: String, dest: File, onProgress: (done: Long, total: Long) -> Unit) {
+    /** [expectedBytes] (optional) is used to check free storage first. [retries] = extra attempts after a lost connection. */
+    fun download(url: String, dest: File, expectedBytes: Long = 0, retries: Int = 0, onProgress: (done: Long, total: Long) -> Unit) {
         dest.parentFile?.mkdirs()
         val part = File(dest.path + ".part")
+        if (expectedBytes > 0) {
+            val need = expectedBytes - (if (part.exists()) part.length() else 0L)
+            val free = dest.parentFile?.usableSpace ?: Long.MAX_VALUE
+            if (free < need + 50_000_000L) throw IllegalStateException("Not enough free storage: this model needs about %.1f GB more, only %.1f GB is free. Delete files or a smaller model first.".format(need / 1e9, free / 1e9))
+        }
+        var attempt = 0
+        while (true) {
+            try { attemptOnce(url, part, onProgress); break }
+            catch (e: java.io.IOException) { if (attempt++ >= retries) throw IllegalStateException("Connection problem: ${e.message ?: e.javaClass.simpleName}. Tap again to resume where it stopped.") ; Thread.sleep(1500L * attempt) }
+            catch (e: IllegalStateException) { if (e.message?.startsWith("Connection lost") == true && attempt++ < retries) Thread.sleep(1500L * attempt) else throw e }
+        }
+        if (!LocalModels.looksLikeGguf(part)) { part.delete(); throw IllegalStateException("Downloaded file is not a valid model") }
+        dest.delete(); part.renameTo(dest)
+    }
+
+    private fun attemptOnce(url: String, part: File, onProgress: (Long, Long) -> Unit) {
         val have = if (part.exists()) part.length() else 0L
         val req = Request.Builder().url(url).apply { if (have > 0) header("Range", "bytes=$have-") }.build()
         client.newCall(req).execute().use { r ->
-            if (r.code == 416) { part.delete(); throw IllegalStateException("Download state was stale, please tap again") }
-            require(r.isSuccessful) { "Download failed (HTTP ${r.code})" }
+            if (r.code == 416) { part.delete(); throw IllegalStateException("The partial download was stale and has been cleared. Tap again.") }
+            if (!r.isSuccessful) throw IllegalStateException(when (r.code) {
+                401, 403 -> "Hugging Face refused the download (HTTP ${r.code}). The model may need a login; choose another model or import a .gguf file."
+                404 -> "The model file was not found (HTTP 404). Its name on Hugging Face may have changed; choose another model."
+                429 -> "Hugging Face asks to slow down (HTTP 429). Wait a minute and tap again."
+                else -> "Download failed (HTTP ${r.code})"
+            })
             val resumed = r.code == 206
             val body = r.body!!
             val total = (if (resumed) have else 0L) + body.contentLength()
@@ -74,8 +96,6 @@ class ModelDownloader(private val client: OkHttpClient = OkHttpClient.Builder().
             }
             if (total > 0 && done < total) throw IllegalStateException("Connection lost at ${done * 100 / total}% — tap again to resume")
         }
-        if (!LocalModels.looksLikeGguf(part)) { part.delete(); throw IllegalStateException("Downloaded file is not a valid model") }
-        dest.delete(); part.renameTo(dest)
     }
 }
 
@@ -98,7 +118,7 @@ class LocalServer(private val exe: File, private val port: Int = LocalModels.POR
         val p = ProcessBuilder(listOf(binary.path) + settings.serverArgs(model, port))
             .redirectErrorStream(true).start()
         proc = p
-        reader = Thread { p.inputStream.bufferedReader().forEachLine { l -> synchronized(tail) { tail.addLast(l); if (tail.size > 40) tail.removeFirst() } } }.apply { isDaemon = true; start() }
+        reader = com.mobileaicoder.util.daemon("llama-log") { p.inputStream.bufferedReader().forEachLine { l -> synchronized(tail) { tail.addLast(l); if (tail.size > 40) tail.removeFirst() } } }
     }
 
     /** Waits until the model is loaded. Returns null when ready, otherwise an error message. */
@@ -114,5 +134,5 @@ class LocalServer(private val exe: File, private val port: Int = LocalModels.POR
     }
 
     fun logTail(): String = synchronized(tail) { tail.joinToString("\n") }
-    @Synchronized fun stop() { proc?.destroy(); proc = null }
+    @Synchronized fun stop() { proc?.let { p -> p.destroy(); runCatching { if (!p.waitFor(3, TimeUnit.SECONDS)) p.destroyForcibly() } }; proc = null }
 }

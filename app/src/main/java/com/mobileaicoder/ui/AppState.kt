@@ -442,6 +442,16 @@ class AppState(private val app: Application) {
     fun localSpec(category: String = "Chat"): LocalModelSpec = LocalModels.recommended(totalRamBytes, category)
     private fun categoryOf(f: File) = LocalModels.all.firstOrNull { fileOf(it).name == f.name }?.category ?: "Chat"
     /** Small models (under about 1.5 GB) make more mistakes; the UI warns about them. */
+    /** Which AI answers in this kind of chat, in plain words (also names the on-phone model). */
+    fun aiLabel(kind: Session.Kind): String {
+        val role = if (kind == Session.Kind.CODE) Role.CODE else Role.CHAT
+        val a = roleAccountFor(role) ?: activeAccount ?: return "No AI connected"
+        if (a.kind != ProviderKind.LOCAL_PHONE) return "${a.label} · ${a.model}"
+        val want = if (kind == Session.Kind.CODE) "Code" else "Chat"
+        val f = localFiles.firstOrNull { it.name == localActiveModel && categoryOf(it) == want } ?: localFiles.filter { categoryOf(it) == want }.maxByOrNull { it.length() } ?: localFiles.firstOrNull { it.name == localActiveModel } ?: localFiles.firstOrNull()
+        val name = f?.let { fl -> LocalModels.all.firstOrNull { fileOf(it).name == fl.name }?.label ?: fl.name } ?: "no model installed"
+        return "On this phone · $name"
+    }
     fun localActiveSmall(): Boolean = localFiles.firstOrNull { it.name == localActiveModel }?.let { it.length() < 1_500_000_000L } ?: false
     fun refreshLocalFiles() { localFiles.clear(); localFiles.addAll(modelsDir.listFiles()?.filter { it.name.endsWith(".gguf") && LocalModels.looksLikeGguf(it) }?.sortedBy { it.name }.orEmpty()) }
     fun fileOf(spec: LocalModelSpec) = File(modelsDir, spec.fileName)
@@ -489,7 +499,7 @@ class AppState(private val app: Application) {
                 val file = fileOf(spec)
                 if (!LocalModels.looksLikeGguf(file)) {
                     localStatus = "Downloading ${spec.label} (~${spec.sizeMb} MB). You can leave the app; it keeps going."
-                    withContext(Dispatchers.IO) { ModelDownloader().download(LocalModels.resolveUrl(spec), file) { d, t -> if (t > 0) { val p = (d * 100 / t).toInt(); if (p != localProgress) { localProgress = p; if (p % 5 == 0) refreshBackground() } } } }
+                    withContext(Dispatchers.IO) { ModelDownloader().download(LocalModels.resolveUrl(spec), file, expectedBytes = spec.sizeMb * 1_000_000L, retries = 3) { d, t -> if (t > 0) { val p = (d * 100 / t).toInt(); if (p != localProgress) { localProgress = p; if (p % 5 == 0) refreshBackground() } } } }
                     refreshLocalFiles()
                 }
                 localProgress = -1; localStatus = "Starting the model… (the first start can take a minute)"
@@ -572,7 +582,8 @@ class AppState(private val app: Application) {
             try {
                 val provider = FallbackProvider(order, { s.lines += ChatLine(ChatLine.Kind.TOOL, "↪ $it"); s.log(it) })
                 if (order.first().kind == ProviderKind.LOCAL_PHONE) ensureLocalRunning(s)?.let { s.lines += ChatLine(ChatLine.Kind.ERROR, it); return@launch }
-                s.log("Using ${order.first().label} · ${order.first().model}")
+                s.log("Using ${aiLabel(s.kind)}")
+                if (order.first().kind == ProviderKind.LOCAL_PHONE) s.lines += ChatLine(ChatLine.Kind.TOOL, "▸ ${aiLabel(s.kind)}")
                 val code = s.kind == Session.Kind.CODE
                 val members = team.mapNotNull { id -> accounts.firstOrNull { it.id == id } }
                 if (!code && teamMode != TeamMode.OFF && members.size >= 2) {

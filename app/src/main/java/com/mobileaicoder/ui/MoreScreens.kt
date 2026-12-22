@@ -82,7 +82,7 @@ fun LocalAiScreen(s: AppState) {
                 Text("Your phone: %.1f GB RAM · ${s.cores} cores".format(ramGb), fontSize = 13.sp)
                 Text("Processor build: ${if (s.localSupported) s.cpuDescription() else "not supported (needs 64-bit ARM)"}", fontSize = 13.sp)
                 Text("GPU: " + if (s.gpuBinaryPresent()) "available (experimental)" else "not included in this version — CPU only", fontSize = 13.sp)
-                Text(if (s.localActiveModel != null) "Running: ${s.localActiveModel} on ${s.localBackendLabel}" else "Not running", fontSize = 13.sp, color = MaterialTheme.colorScheme.primary)
+                Text(if (s.localActiveModel != null) "Running: ${LocalModels.all.firstOrNull { m -> s.fileOf(m).name == s.localActiveModel }?.label ?: s.localActiveModel} on ${s.localBackendLabel}" else "Not running", fontSize = 13.sp, color = MaterialTheme.colorScheme.primary)
             }
         }
         if (s.localProgress >= 0) LinearProgressIndicator(progress = { s.localProgress / 100f }, modifier = Modifier.fillMaxWidth())

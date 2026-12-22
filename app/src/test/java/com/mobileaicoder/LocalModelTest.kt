@@ -73,4 +73,32 @@ class LocalModelTest {
         assertTrue(err, err.contains("out of memory"))
         assertThrows(IllegalArgumentException::class.java) { LocalServer(java.io.File("/nonexistent"), 1).start(tmp.newFile("m2.gguf")) }
     }
+
+    @Test fun stoppingTheServerWhileItsOutputIsBeingReadDoesNotCrash() {
+        val uncaught = java.util.Collections.synchronizedList(mutableListOf<Throwable>())
+        val old = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { _, e -> uncaught += e }
+        try {
+            val exe = tmp.newFile("chatty.sh").apply { writeText("#!/bin/sh\nwhile true; do echo output; sleep 0.05; done\n"); setExecutable(true) }
+            val ls = LocalServer(exe, 1)
+            repeat(3) { ls.start(tmp.newFile("m$it.gguf")); Thread.sleep(300); ls.stop() }   // start/stop/restart like switching models
+            Thread.sleep(500)
+            assertTrue("helper thread crashed: $uncaught", uncaught.isEmpty())
+        } finally { Thread.setDefaultUncaughtExceptionHandler(old) }
+    }
+
+    @Test fun downloadRetriesAfterConnectionLossAndChecksStorage() {
+        val server = MockWebServer().apply { start() }
+        val data = gguf(80_000)
+        server.enqueue(MockResponse().setBody(Buffer().write(data)).setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY).addHeader("Content-Length", "80000"))
+        server.enqueue(MockResponse().setBody(Buffer().write(data)))   // server ignores Range and sends everything again
+        val dest = tmp.newFolder("r").resolve("m.gguf")
+        ModelDownloader().download(server.url("/m").toString(), dest, retries = 2) { _, _ -> }
+        assertArrayEquals(data, dest.readBytes())
+        assertThrows(IllegalStateException::class.java) { ModelDownloader().download(server.url("/m").toString(), tmp.newFolder("s").resolve("x.gguf"), expectedBytes = 900_000_000_000_000L) { _, _ -> } }
+        server.enqueue(MockResponse().setResponseCode(404))
+        val e = runCatching { ModelDownloader().download(server.url("/m").toString(), tmp.newFolder("t").resolve("y.gguf")) { _, _ -> } }.exceptionOrNull()!!
+        assertTrue(e.message!!.contains("not found"))
+        server.shutdown()
+    }
 }
