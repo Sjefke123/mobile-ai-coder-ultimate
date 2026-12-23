@@ -20,11 +20,11 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           export HOME="$PWD/desktop/build/fakehome"; mkdir -p "$HOME/Library/Keychains" "$HOME/Library/Preferences"
-          security create-keychain -p ci "$HOME/Library/Keychains/login.keychain-db"
-          security list-keychains -d user -s "$HOME/Library/Keychains/login.keychain-db"
-          security default-keychain -d user -s "$HOME/Library/Keychains/login.keychain-db"
-          security unlock-keychain -p ci "$HOME/Library/Keychains/login.keychain-db"
-          security set-keychain-settings "$HOME/Library/Keychains/login.keychain-db"
+          security create-keychain -p ci "$HOME/Library/Keychains/tests.keychain-db"
+          security list-keychains -d user -s "$HOME/Library/Keychains/tests.keychain-db"
+          security default-keychain -d user -s "$HOME/Library/Keychains/tests.keychain-db"
+          security unlock-keychain -p ci "$HOME/Library/Keychains/tests.keychain-db"
+          security set-keychain-settings "$HOME/Library/Keychains/tests.keychain-db"
           echo MAC_EXPECT_KEYCHAIN=1 >> "$GITHUB_ENV"
       - run: ./gradlew --no-daemon :desktop:test --info
         shell: bash
