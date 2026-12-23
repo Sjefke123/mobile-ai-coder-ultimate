@@ -115,6 +115,8 @@ The computer version (Windows 10/11, macOS 11+, Linux x64) uses the same AI core
 - **Mac:** download for [Apple chip](https://github.com/Sjefke123/mobile-ai-coder-ultimate/raw/main/releases/desktop/mobile-ai-coder-mac-arm64.zip) or [Intel chip](https://github.com/Sjefke123/mobile-ai-coder-ultimate/raw/main/releases/desktop/mobile-ai-coder-mac-x64.zip), open the ZIP, then open the app. It is not signed by Apple, so macOS blocks it the first time; you decide in *System Settings → Privacy & Security* whether to open it.
 - **Linux:** [download](https://github.com/Sjefke123/mobile-ai-coder-ultimate/raw/main/releases/desktop/mobile-ai-coder-linux-x64.tar.gz), unpack, run `./mobile-ai-coder`. `./add-to-menu.sh` adds it to the start menu.
 
+New in 1.4.2: the window shows at once on a Mac where Chrome was never opened before; links that lead out of a project are refused on every system.
+
 New in 1.4.1: a chat that you put on the AI of your computer always stays there, also after a restart; *Automatic* shows which AI it uses, and Settings has a switch to let it use only the AI on your computer; teams no longer run in circles.
 
 New in 1.4.0: **Team** (several AIs work together), pictures and PDFs in chats, encrypted keys and an open terminal. Going back to a version before 1.4.0 means logging in with your keys again.

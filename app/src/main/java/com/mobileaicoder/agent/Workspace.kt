@@ -1,19 +1,35 @@
 package com.mobileaicoder.agent
 
 import java.io.File
+import java.nio.file.Files
 import java.util.concurrent.TimeUnit
+
+/**
+ * The true place of a file, with every linked folder followed. A link to something that does not exist is refused: writing to it would
+ * make the file at the other end. On Windows Java's canonicalFile leaves links as they are, so there they are followed here.
+ */
+fun realPlace(f: File, windows: Boolean = File.separatorChar == '\\'): File {
+    val c = f.canonicalFile
+    var there: File? = c; val rest = ArrayDeque<String>()
+    while (there != null && !there.exists()) {
+        if (Files.isSymbolicLink(there.toPath())) throw java.io.IOException("This link leads nowhere: ${there.name}")
+        rest.addFirst(there.name); there = there.parentFile
+    }
+    if (!windows || there == null) return c
+    return rest.fold(there.toPath().toRealPath().toFile()) { a, n -> File(a, n) }
+}
 
 /**
  * A sandboxed view of one project directory. Every path is resolved against the project root;
  * anything that escapes it (../, symlinks) is rejected. Overwrites and deletions are backed up so they can be undone.
  */
 class Workspace(root: File) {
-    val root: File = root.canonicalFile
+    val root: File = realPlace(root)
     private val internalDir = File(this.root, ".mobileaicoder")
     private val backups = File(internalDir, "backups")
 
     fun resolve(rel: String): File {
-        val f = File(root, rel).canonicalFile
+        val f = realPlace(File(root, rel))
         require(f.path == root.path || f.path.startsWith(root.path + File.separator)) { "Path escapes the project: $rel" }
         return f
     }

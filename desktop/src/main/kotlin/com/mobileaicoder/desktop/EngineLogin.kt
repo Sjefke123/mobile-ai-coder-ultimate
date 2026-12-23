@@ -21,12 +21,14 @@ class EngineLogin(val engineId: String, command: List<String>, private val check
             runCatching { val r = p.inputStream.reader(); val b = CharArray(512); while (true) { val n = r.read(b); if (n < 0) break; out.append(b, 0, n); if (url == null) url = findUrl(out.toString()) } }
             val code = p.waitFor()
             if (state == "waiting") {
-                if (code == 0 && runCatching(check).getOrDefault(false)) { state = "ok"; message = "Logged in ✓" }
-                else { state = "failed"; message = "Login did not finish. " + (out.toString().lines().lastOrNull { it.isNotBlank() && "http" !in it }?.trim()?.take(200) ?: "Try again.") }
+                if (code == 0 && runCatching(check).getOrDefault(false)) end("ok", "Logged in ✓")
+                else end("failed", "Login did not finish. " + (out.toString().lines().lastOrNull { it.isNotBlank() && "http" !in it }?.trim()?.take(200) ?: "Try again."))
             }
         }, "bg-engine-login").apply { isDaemon = true; start() }
         Thread({ if (!p.waitFor(10, TimeUnit.MINUTES)) cancel("The login took too long. Try again.") }, "bg-engine-login-limit").apply { isDaemon = true; start() }
     }
-    fun code(text: String) { val c = text.trim(); require(c.isNotEmpty() && c.none { it.isISOControl() }) { "Paste the code first" }; p.outputStream.write((c + "\n").toByteArray()); p.outputStream.flush(); message = "Checking the code…" }
-    fun cancel(why: String = "Login cancelled.") { if (state == "waiting") { state = "cancelled"; message = why }; p.descendants().forEach { it.destroyForcibly() }; p.destroyForcibly() }
+    fun code(text: String) { val c = text.trim(); require(c.isNotEmpty() && c.none { it.isISOControl() }) { "Paste the code first" }; synchronized(this) { if (state == "waiting") message = "Checking the code…" }; p.outputStream.write((c + "\n").toByteArray()); p.outputStream.flush() }
+    /** The message first, so nobody can see the end with the text from before it. */
+    @Synchronized private fun end(how: String, why: String) { if (state == "waiting") { message = why; state = how } }
+    fun cancel(why: String = "Login cancelled.") { end("cancelled", why); p.descendants().forEach { it.destroyForcibly() }; p.destroyForcibly() }
 }

@@ -23,6 +23,7 @@ class DServer(private val state: DState, val token: String = newToken(), port: I
     val port: Int get() = server.address.port
     val url: String get() = "http://127.0.0.1:$port/?t=$token"
     @Volatile var lastRequest = System.currentTimeMillis(); private set
+    @Volatile var pageSeen = false; private set      // did a window really load the page?
     @Volatile private var loginStatus = ""
     @Volatile private var loginBusy = false
     @Volatile private var loginServer: OpenRouterAuth.CallbackServer? = null
@@ -53,7 +54,7 @@ class DServer(private val state: DState, val token: String = newToken(), port: I
         val path = ex.requestURI.path
         val q = query(ex)
         if (path == "/" && q["t"] == token) return send(ex, 302, "text/plain", ByteArray(0), mapOf("Set-Cookie" to "mac=$token; Path=/; HttpOnly; SameSite=Strict", "Location" to "/"))
-        if (hasCookie(ex)) lastRequest = System.currentTimeMillis()
+        if (hasCookie(ex)) { lastRequest = System.currentTimeMillis(); }
         if (!hasCookie(ex)) return send(ex, 403, "text/html", "<h2>Open the app with its own link</h2><p>Start Mobile AI Coder again; it opens its window by itself.</p>".toByteArray())
         if (!path.startsWith("/api/")) {
             val name = if (path == "/") "index.html" else path.trimStart('/')
@@ -84,7 +85,7 @@ class DServer(private val state: DState, val token: String = newToken(), port: I
         val post = ex.requestMethod == "POST"; val b = if (post && path.startsWith("/api/x/")) body(ex) else JsonObject(emptyMap())
         fun p(k: String) = b.str(k) ?: q[k] ?: throw IllegalArgumentException("$k missing")
         when (ex.requestMethod + " " + path.removePrefix("/api/x/")) {
-            "POST ui-ready" -> { Startup.mark("First screen drawn"); ok(ex) }
+            "POST ui-ready" -> { pageSeen = true; Startup.mark("First screen drawn"); ok(ex) }
             "GET diagnostics" -> json(ex, buildJsonObject {
                 putJsonArray("checks") { Diagnostics.run(state).forEach { c -> addJsonObject { put("title", c.title); put("ok", c.ok); put("detail", c.detail); put("fix", c.fix); put("fixLabel", c.fixLabel); put("ask", c.ask) } } }
                 putJsonArray("startup") { Startup.report().forEach { (n, ms) -> addJsonObject { put("name", n); put("ms", ms) } } }

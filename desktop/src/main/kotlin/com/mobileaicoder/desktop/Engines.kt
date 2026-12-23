@@ -72,7 +72,8 @@ object Engines {
     /** A file named by an AI, as a path inside the project, or null when it lies outside. Tools report real paths, so shortcuts to folders are followed. */
     fun inProject(path: String, root: File): String? {
         val f = File(path); val full = if (f.isAbsolute || f.path.startsWith(File.separator)) f else File(root, path)
-        return listOf(full to root, full.canonicalFile to root.canonicalFile).firstNotNullOfOrNull { (x, r) ->
+        val real = runCatching { com.mobileaicoder.agent.realPlace(full) to com.mobileaicoder.agent.realPlace(root) }.getOrNull()
+        return listOfNotNull(full to root, real).firstNotNullOfOrNull { (x, r) ->
             runCatching { x.normalize().relativeTo(r.normalize()).path.replace(File.separatorChar, '/') }.getOrNull()?.takeIf { it.isNotEmpty() && it != ".." && !it.startsWith("../") }
         }
     }

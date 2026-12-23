@@ -1,4 +1,4 @@
-# Desktop app: audit, plan and status (version 1.4.1)
+# Desktop app: audit, plan and status (version 1.4.2)
 
 Backup made before the 1.3.0 round: branch `backup/voor-1.3.0`.
 
@@ -21,7 +21,7 @@ terminal or Git screen, no diagnostics, no rollback or repair, plain text only i
 
 ## Tests
 Automated: `./gradlew :desktop:test` on Windows, Linux and Mac; install, rollback and repair of the real packages; a real small
-local model on Windows and Linux (the Mac jobs of GitHub depend on free machines). By hand on Linux: a real Claude Code account
+local model on Windows, Linux and both kinds of Mac. The keys were tested in a real Mac Keychain and in Windows DPAPI. By hand on Linux: a real Claude Code account
 (chat, picture, PDF, writing files, a team of two) and a real 2 GB model (chat and a team of two; checked that its own program did
 the work). An earlier note said the 2 GB model was tested in 1.4.0; that answer had come from Claude, because Automatic preferred
 the login without saying so. That is what 1.4.1 fixes. Not tested: a real Gemini account, API keys of paid services, real photos

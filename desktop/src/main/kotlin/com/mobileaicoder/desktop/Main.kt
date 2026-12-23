@@ -29,9 +29,12 @@ object Launcher {
         return fixed.firstOrNull { File(it).isFile }
     }
 
+    /** A browser that was never used before would first show its own welcome questions, and the app would stay out of sight. */
+    fun browserArgs(url: String) = arrayOf("--app=$url", "--window-size=1100,800", "--no-first-run", "--no-default-browser-check")
+
     /** Opens the app in its own window. Returns the window's process when the app can watch it, so closing the window closes the app. */
     fun openApp(url: String, parts: WindowParts = WindowParts(), ownWindow: Boolean = false): Process? {
-        if (!ownWindow) appBrowser()?.let { b -> if (run(b, "--app=$url", "--window-size=1100,800")) return null }
+        if (!ownWindow) appBrowser()?.let { b -> if (run(b, *browserArgs(url))) return null }
         if (!ownWindow && !parts.ready() && openLink(url)) {   // show something at once; the own window is fetched for next time
             Thread { runCatching { parts.fetch {} } }.apply { isDaemon = true; start() }
             return null
@@ -100,6 +103,9 @@ fun main(args: Array<String>) {
     Thread { state.engines() }.apply { isDaemon = true; start() }   // so Chats knows at once that Claude Code is logged in
     val window = if (!noBrowser) Launcher.openApp(server.url, ownWindow = "--own-window" in args) else null
     Startup.mark("Window opened")
+    if (!noBrowser && window == null && "--own-window" !in args && Launcher.appBrowser() != null) Thread {   // the browser started but the page never came up: open it the ordinary way
+        Thread.sleep(25_000); if (!server.pageSeen) { AppLog.add("The app window did not show; opening the normal browser"); Launcher.openLink(server.url) }
+    }.apply { isDaemon = true; start() }
     while (true) {
         if (window != null) window.waitFor(15, java.util.concurrent.TimeUnit.SECONDS) else Thread.sleep(15_000)
         if (window != null && !window.isAlive && !state.anyRunning()) { runCatching { lock.delete() }; server.stop(); return }

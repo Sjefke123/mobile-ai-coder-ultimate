@@ -57,7 +57,12 @@ for turn in ('first', 'second'):
         if not window or any(m['name'] == 'First screen drawn' for m in marks):
             break
         time.sleep(0.25)
+    seen = not window or any(m['name'] == 'First screen drawn' for m in marks)
     print('START', system, turn, 'run:', ', '.join('%s %.2fs' % (m['name'], m['ms'] / 1000) for m in marks), '| total %.2fs' % (time.time() - began))
+    if not seen:
+        screenshot(system + '-problem.png')
+    assert seen, 'the window never showed the app'
+    assert not any('did not show' in l for l in call(base, token, '/api/x/diagnostics')['log']), 'the app window did not show; the normal browser was needed'
     if turn == 'first':
         call(base, token, '/api/quit', {})
         p.wait(timeout=60)

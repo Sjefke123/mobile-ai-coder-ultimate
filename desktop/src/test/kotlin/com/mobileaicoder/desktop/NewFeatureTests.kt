@@ -142,10 +142,25 @@ class NewFeatureTests {
         val real = tmp.newFolder(); java.io.File(real, "p").mkdirs(); val link = java.io.File(tmp.root, "link-${System.nanoTime()}")
         org.junit.Assume.assumeTrue(runCatching { java.nio.file.Files.createSymbolicLink(link.toPath(), real.toPath()) }.isSuccess)   // Windows needs extra rights for this
         val root = java.io.File(link, "p")
-        assertEquals("src/a.kt", Engines.inProject(java.io.File(real.canonicalFile, "p/src/a.kt").path, root))
+        assertEquals("src/a.kt", Engines.inProject(java.io.File(real.toPath().toRealPath().toFile(), "p/src/a.kt").path, root))
         assertEquals("src/a.kt", Engines.inProject(java.io.File(root, "src/a.kt").path, root)); assertEquals("a.kt", Engines.inProject("a.kt", root))
         assertNull(Engines.inProject("../x.kt", root)); assertNull(Engines.inProject(java.io.File(real, "other.kt").path, root)); assertNull(Engines.inProject("sub/../../x.kt", root))
     }
+
+    @Test fun aLinkedFolderCannotLeadOutOfTheProject() {
+        val root = tmp.newFolder(); val outside = tmp.newFolder(); java.io.File(outside, "secret.txt").writeText("s")
+        fun link(name: String, to: java.io.File) = runCatching { java.nio.file.Files.createSymbolicLink(java.io.File(root, name).toPath(), to.toPath()) }.isSuccess
+        org.junit.Assume.assumeTrue(link("out", outside)); link("nowhere", java.io.File(outside, "new.txt")); java.io.File(root, "src").mkdirs(); link("in", java.io.File(root, "src"))
+        val ws = com.mobileaicoder.agent.Workspace(root)
+        for (p in listOf("out/secret.txt", "out/new.txt", "nowhere", "../x.txt")) assertTrue(p, runCatching { ws.write(p, "x") }.isFailure)
+        assertTrue(runCatching { ws.read("out/secret.txt") }.isFailure); assertEquals("s", java.io.File(outside, "secret.txt").readText()); assertEquals(1, outside.list()!!.size)
+        ws.write("in/deep/a.txt", "ok"); assertEquals("ok", java.io.File(root, "src/deep/a.txt").readText())
+        // the Windows way of looking gives the same answers here
+        assertEquals(outside.canonicalFile.resolve("secret.txt"), com.mobileaicoder.agent.realPlace(java.io.File(root, "out/secret.txt"), windows = true))
+        assertEquals(root.canonicalFile.resolve("a/b/c.txt"), com.mobileaicoder.agent.realPlace(java.io.File(root, "a/b/c.txt"), windows = true))
+    }
+
+    @Test fun aNewBrowserDoesNotAskItsOwnQuestionsFirst() { assertTrue(Launcher.browserArgs("http://x").toList().containsAll(listOf("--app=http://x", "--no-first-run", "--no-default-browser-check"))) }
 
     @Test fun theWindowHasItsOwnIcon() {
         assertTrue(DServer::class.java.getResourceAsStream("/web/index.html")!!.readBytes().toString(Charsets.UTF_8).contains("/icon.png")); assertNotNull(DServer::class.java.getResourceAsStream("/icon.png"))

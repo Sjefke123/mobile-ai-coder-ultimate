@@ -1,5 +1,6 @@
 package com.mobileaicoder.share
 
+import com.mobileaicoder.agent.realPlace
 import com.mobileaicoder.util.daemon
 import java.io.Closeable
 import java.io.File
@@ -13,7 +14,7 @@ import java.net.URLDecoder
  * with working links, CSS and JavaScript. Internal folders (.git, .mobileaicoder) are never served.
  */
 class LocalWebServer(private val root: File) : Closeable {
-    private val rootDir = root.canonicalFile
+    private val rootDir = realPlace(root)
     private val server = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
     val port: Int get() = server.localPort
 
@@ -34,7 +35,7 @@ class LocalWebServer(private val root: File) : Closeable {
         val parts = request.split(" ")
         if (parts.size < 2 || parts[0] !in setOf("GET", "HEAD")) return@use send("405 Method Not Allowed", "text/plain", "Method not allowed".toByteArray())
         val rel = URLDecoder.decode(parts[1].substringBefore('?').substringBefore('#'), "UTF-8").trimStart('/')
-        var f = File(rootDir, rel).canonicalFile
+        var f = try { realPlace(File(rootDir, rel)) } catch (e: java.io.IOException) { return@use send("404 Not Found", "text/plain", "Not found".toByteArray()) }
         if (f.isDirectory) f = File(f, "index.html")
         val inside = f.path == rootDir.path || f.path.startsWith(rootDir.path + File.separator)
         val hidden = f.relativeToOrNull(rootDir)?.path?.split(File.separatorChar)?.any { it == ".git" || it == ".mobileaicoder" } ?: true
