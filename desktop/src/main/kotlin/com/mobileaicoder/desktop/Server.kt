@@ -45,7 +45,7 @@ class DServer(private val state: DState, val token: String = newToken(), port: I
     private fun body(ex: HttpExchange): JsonObject = ex.requestBody.readBytes().toString(Charsets.UTF_8).takeIf { it.isNotBlank() }?.let { Json.parseToJsonElement(it).jsonObject } ?: JsonObject(emptyMap())
     private fun JsonObject.str(k: String) = this[k]?.jsonPrimitive?.contentOrNull
     private fun hasCookie(ex: HttpExchange) = ex.requestHeaders["Cookie"].orEmpty().joinToString(";").split(';').map { it.trim() }.any { it == "mac=$token" }
-    private fun resource(name: String): ByteArray? = DServer::class.java.getResourceAsStream("/web/$name")?.readBytes()
+    private fun resource(name: String): ByteArray? = DServer::class.java.getResourceAsStream(if (name == "icon.png") "/icon.png" else "/web/$name")?.readBytes()
 
     private fun handle(ex: HttpExchange) {
         val host = ex.requestHeaders.getFirst("Host").orEmpty()
@@ -59,7 +59,7 @@ class DServer(private val state: DState, val token: String = newToken(), port: I
             val name = if (path == "/") "index.html" else path.trimStart('/')
             val data = if (name.contains("..")) null else resource(name)
             return if (data == null) send(ex, 404, "text/plain", "Not found".toByteArray())
-            else send(ex, 200, when { name.endsWith(".html") -> "text/html; charset=utf-8"; name.endsWith(".js") -> "text/javascript; charset=utf-8"; name.endsWith(".css") -> "text/css; charset=utf-8"; else -> "application/octet-stream" }, data)
+            else send(ex, 200, when { name.endsWith(".html") -> "text/html; charset=utf-8"; name.endsWith(".js") -> "text/javascript; charset=utf-8"; name.endsWith(".css") -> "text/css; charset=utf-8"; name.endsWith(".png") -> "image/png"; else -> "application/octet-stream" }, data)
         }
         if (ex.requestMethod == "POST" && ex.requestHeaders.getFirst("Content-Type").orEmpty().lowercase().startsWith("application/json").not()) return fail(ex, 415, "JSON required")
         try { if (!extra(ex, path, q)) api(ex, path, q) } catch (e: IllegalArgumentException) { fail(ex, 400, e.message ?: "Bad request") } catch (e: IllegalStateException) { fail(ex, 400, e.message ?: "Not possible") }
@@ -69,7 +69,7 @@ class DServer(private val state: DState, val token: String = newToken(), port: I
 
     private fun sessionJson(s: DSession) = buildJsonObject {
         put("kind", s.kind); put("name", s.name); put("title", s.title); put("running", s.running); put("action", s.action); put("partial", s.partial); put("teamSize", s.teamSize); putJsonArray("team") { s.team.forEach { m -> addJsonObject { put("name", m.name); put("task", m.task); put("status", m.status) } } }
-        put("engine", s.engine); put("accountOverride", s.accountOverride); put("modelOverride", s.modelOverride)
+        put("engine", s.engine); put("automatic", s.automatic); put("using", state.usingLabel(s)); put("accountOverride", s.accountOverride); put("modelOverride", s.modelOverride)
         putJsonArray("lines") { s.lines.toList().forEach { l -> addJsonObject { put("k", l.kind); put("t", l.text) } } }
         s.approval?.let { a -> putJsonObject("approval") { put("id", a.id); put("description", a.description) } }
         putJsonArray("activity") { s.activity.toList().takeLast(60).forEach { add(it) } }
@@ -137,7 +137,7 @@ class DServer(private val state: DState, val token: String = newToken(), port: I
         when (ex.requestMethod + " " + path) {
             "GET /api/state" -> json(ex, buildJsonObject {
                 val c = state.cfg()
-                put("activeId", c.activeId); put("autoEdit", c.autoEdit); put("home", state.homeDir.path); put("os", System.getProperty("os.name"))
+                put("activeId", c.activeId); put("autoEdit", c.autoEdit); put("onlyLocal", c.onlyLocal); put("automatic", state.automaticLabel()); put("home", state.homeDir.path); put("os", System.getProperty("os.name"))
                 putJsonArray("accounts") { c.accounts.forEach { a -> addJsonObject { put("id", a.id); put("label", a.label); put("kind", a.kind.name); put("model", a.model); put("tier", a.tier.name); state.problemOf(a)?.let { put("problem", it) } } } }
                 putJsonArray("chats") { state.listChats().forEach { s -> addJsonObject { put("name", s.name); put("title", s.title); put("running", s.running) } } }
                 putJsonArray("projects") { state.listProjects().forEach { add(it) } }
@@ -155,7 +155,7 @@ class DServer(private val state: DState, val token: String = newToken(), port: I
             "POST /api/accounts/delete" -> { state.removeAccount(body(ex).str("id").orEmpty()); json(ex, buildJsonObject { put("ok", true) }) }
             "POST /api/accounts/retry" -> { state.retry(body(ex).str("id").orEmpty()); json(ex, buildJsonObject { put("ok", true) }) }
             "POST /api/active" -> { state.setActive(body(ex).str("id")); json(ex, buildJsonObject { put("ok", true) }) }
-            "POST /api/settings" -> { body(ex)["autoEdit"]?.jsonPrimitive?.booleanOrNull?.let { state.setAutoEdit(it) }; json(ex, buildJsonObject { put("ok", true) }) }
+            "POST /api/settings" -> { val b = body(ex); b["autoEdit"]?.jsonPrimitive?.booleanOrNull?.let { state.setAutoEdit(it) }; b["onlyLocal"]?.jsonPrimitive?.booleanOrNull?.let { state.setOnlyLocal(it) }; json(ex, buildJsonObject { put("ok", true) }) }
             "POST /api/login/openrouter" -> {
                 loginServer?.close()   // a new try replaces an old one that was left open
                 val pkce = OpenRouterAuth.newPkce(); val cb = OpenRouterAuth.CallbackServer(); loginServer = cb

@@ -110,6 +110,18 @@ class FeatureTests {
         assertTrue(events.any { it is AgentEvent.ToolEnd && it.output.contains("no issues") })
         assertTrue(calls.any { it.contains("Security auditor") })
     }
+
+    @Test fun anAiThatRunsInCirclesIsStopped() = kotlinx.coroutines.runBlocking {
+        val ws = Workspace(createTempDir()); ws.write("a.txt", "x"); var n = 0
+        val circles = object : AiProvider { override suspend fun chat(system: String, history: List<Msg>, tools: List<ToolDef>): AiReply { n++; return AiReply("", listOf(ToolCall("c$n", "read_file", buildJsonObject { put("path", "a.txt") }))) } }
+        val events = mutableListOf<AgentEvent>(); AgentEngine(circles, ws).run(mutableListOf(), "go", Mode.AGENT, { true }) { events += it }
+        assertEquals(4, n); assertTrue((events.last() as AgentEvent.Failed).message.contains("repeating"))
+        n = 0      // reading the same file again after each change is normal work and goes on
+        val works = object : AiProvider { override suspend fun chat(system: String, history: List<Msg>, tools: List<ToolDef>): AiReply { n++
+            return if (n > 12) AiReply("done", emptyList()) else AiReply("", listOf(if (n % 2 == 0) ToolCall("c$n", "read_file", buildJsonObject { put("path", "a.txt") }) else ToolCall("c$n", "write_file", buildJsonObject { put("path", "a.txt"); put("content", "v$n") }))) } }
+        events.clear(); AgentEngine(works, ws).run(mutableListOf(), "go", Mode.AGENT, { true }) { events += it }
+        assertEquals(13, n); assertTrue(events.none { it is AgentEvent.Failed })
+    }
 }
 
 class AdbTests {

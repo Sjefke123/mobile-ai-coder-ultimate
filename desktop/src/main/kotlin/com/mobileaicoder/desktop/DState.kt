@@ -16,7 +16,7 @@ import java.text.SimpleDateFormat
 import java.util.*
 import java.util.concurrent.CopyOnWriteArrayList
 
-@Serializable data class Config(val accounts: List<Account> = emptyList(), val activeId: String? = null, val autoEdit: Boolean = true)
+@Serializable data class Config(val accounts: List<Account> = emptyList(), val activeId: String? = null, val autoEdit: Boolean = true, val onlyLocal: Boolean = false)
 data class Line(val kind: String, val text: String)
 class PendingApproval(val id: String, val description: String, val result: CompletableDeferred<Boolean>)
 
@@ -31,6 +31,8 @@ class DSession(val kind: String, val name: String, val dir: File) {
     @Volatile var approval: PendingApproval? = null
     @Volatile var accountOverride: String? = null
     @Volatile var modelOverride: String? = null
+    @Volatile var pickedLocal = false      // the user picked an AI on this computer: this chat must never move to an online one by itself
+    @Volatile var automatic = true         // nobody picked an AI or engine for this chat yet
     @Volatile var mode: Mode = if (kind == "code") Mode.AGENT else Mode.CHAT
     @Volatile var job: Job? = null
     @Volatile var process: Process? = null
@@ -40,6 +42,7 @@ class DSession(val kind: String, val name: String, val dir: File) {
     @Volatile var engine: String = "builtin"
     @Volatile var partial: String = ""   // the answer while it is still being written
     fun engineFile() = File(dir, ".mobileaicoder/engine.txt")
+    fun choiceFile() = File(dir, ".mobileaicoder/ai.txt")     // the picked AI: account, model, "local"
     val title: String get() = lines.firstOrNull { it.kind == "user" }?.text?.take(40) ?: prettyName(name)
     fun log(t: String) { activity += SimpleDateFormat("HH:mm:ss", Locale.US).format(Date()) + "  " + t; while (activity.size > 300) activity.removeAt(0) }
     companion object { fun prettyName(n: String) = Regex("chat-(\\d{2})(\\d{2})(\\d{2})-(\\d{2})(\\d{2})\\d*").matchEntire(n)?.destructured?.let { (_, mo, d, h, mi) -> "Chat $d/$mo $h:$mi" } ?: n }
@@ -153,7 +156,8 @@ class DState(
         return sessions.getOrPut("$kind:$safe") {
             val s = DSession(kind, safe, dirFor(kind, safe).also { it.mkdirs() })
             val (h, l) = SessionStore.load(s.dir); s.history.addAll(h); s.lines.addAll(l.map { Line(it.kind, it.text) })
-            s.engine = runCatching { s.engineFile().readText().trim() }.getOrNull()?.takeIf { it == "builtin" || Engines.byId(it) != null } ?: "builtin"
+            runCatching { s.engineFile().readText().trim() }.getOrNull()?.let { t -> val id = t.removePrefix("auto:"); if (id == "builtin" || Engines.byId(id) != null) { s.engine = id; s.automatic = id != t } }
+            runCatching { s.choiceFile().readLines() }.getOrNull()?.takeIf { it.isNotEmpty() && it[0].isNotBlank() }?.let { s.accountOverride = it[0]; s.modelOverride = it.getOrNull(1)?.takeIf { m -> m.isNotBlank() }; s.pickedLocal = it.getOrNull(2) == "local"; s.automatic = false }
             s
         }
     }
@@ -162,9 +166,44 @@ class DState(
     @Synchronized fun delete(kind: String, name: String) { sessions.remove("$kind:$name")?.job?.cancel(); if (kind == "code") terminals.remove(name)?.close(); dirFor(kind, name).deleteRecursively() }
 
     fun stop(s: DSession) { s.job?.cancel(); s.approval?.result?.complete(false); (s.processes + listOfNotNull(s.process)).forEach { p -> p.descendants().forEach { it.destroyForcibly() }; p.destroyForcibly() } }
-    fun setEngine(s: DSession, id: String) { require(id == "builtin" || Engines.byId(id) != null) { "Unknown engine" }; s.engine = id; runCatching { s.engineFile().also { it.parentFile.mkdirs() }.writeText(id) } }
+    /** [id] "auto" gives the choice back to the app; [byApp] means the app itself made this choice. */
+    fun setEngine(s: DSession, id: String, byApp: Boolean = false) {
+        if (id == "auto") { s.engine = "builtin"; s.automatic = true; s.engineFile().delete(); return }
+        require(id == "builtin" || Engines.byId(id) != null) { "Unknown engine" }; s.engine = id; s.automatic = byApp
+        runCatching { s.engineFile().also { it.parentFile.mkdirs() }.writeText(if (byApp) "auto:$id" else id) }
+    }
     fun answer(s: DSession, id: String, allow: Boolean) { s.approval?.takeIf { it.id == id }?.result?.complete(allow) }
-    fun choose(s: DSession, accountId: String?, model: String?) { s.accountOverride = accountId?.takeIf { it.isNotBlank() }; s.modelOverride = model?.takeIf { it.isNotBlank() } }
+    /** The picked AI is kept with the chat, so it is still the same one after a restart. */
+    fun choose(s: DSession, accountId: String?, model: String?) {
+        s.accountOverride = accountId?.takeIf { it.isNotBlank() }; s.modelOverride = model?.takeIf { it.isNotBlank() }
+        s.pickedLocal = s.accountOverride != null && config.accounts.any { it.id == s.accountOverride && it.kind == ProviderKind.LOCAL_PHONE }
+        if (s.accountOverride == null) s.choiceFile().delete()
+        else { s.automatic = false; runCatching { s.choiceFile().also { it.parentFile.mkdirs() }.writeText(listOf(s.accountOverride, s.modelOverride.orEmpty(), if (s.pickedLocal) "local" else "").joinToString("\n")) } }
+    }
+    private fun localAccount(c: Config) = c.accounts.filter { it.kind == ProviderKind.LOCAL_PHONE }.let { l -> l.firstOrNull { it.id == c.activeId } ?: l.firstOrNull() }
+    private fun readyEngine() = (readyEngines ?: run { engines(); readyEngines })?.firstOrNull()
+    /** Is an official tool (Claude Code, Gemini CLI) the best choice when nobody picked one? Yes when there is nothing else than a small AI on this computer. */
+    private fun engineIsBest(c: Config) = c.accounts.all { it.kind == ProviderKind.LOCAL_PHONE } && !(c.onlyLocal && c.accounts.isNotEmpty())
+    /** What "Automatic" uses now, to show on the screen. */
+    fun automaticLabel(): String? { val c = config
+        if (engineIsBest(c)) (readyEngines ?: return null).firstOrNull()?.let { return Engines.byId(it)?.label }
+        return accountLabel(c)
+    }
+    private fun accountLabel(c: Config) = ((if (c.onlyLocal) localAccount(c) else null) ?: c.accounts.firstOrNull { it.id == c.activeId } ?: c.accounts.firstOrNull())?.label
+    fun usingLabel(s: DSession): String? = Engines.byId(s.engine)?.label ?: s.accountOverride?.let { id -> config.accounts.firstOrNull { it.id == id }?.label } ?: (if (s.automatic) null else accountLabel(config)) ?: automaticLabel()
+    fun setOnlyLocal(on: Boolean) = save(config.copy(onlyLocal = on))
+    /** Decides who answers: the picked AI, or the best one when it is left on Automatic. */
+    private fun settleAi(s: DSession, c: Config) {
+        if (s.automatic && s.engine != "builtin" && (c.onlyLocal && localAccount(c) != null || s.engine in broken)) setEngine(s, "auto")     // the app's own choice no longer fits: choose again
+        if (s.engine != "builtin") return
+        if (s.accountOverride != null && c.accounts.none { it.id == s.accountOverride }) {
+            val wasLocal = s.pickedLocal; choose(s, null, null); setEngine(s, "auto")
+            require(!wasLocal) { "The AI on this computer that you picked for this chat is gone. Nothing was sent. Pick an AI at the top, or press Send again to use Automatic (${automaticLabel() ?: "nothing connected"})." }
+        }
+        if (s.accountOverride == null && engineIsBest(c) && (s.automatic || c.accounts.isEmpty())) readyEngine()?.let { setEngine(s, it, byApp = true) }
+    }
+    /** The AI this chat must use without switching to another, or null when it may switch. */
+    private fun fixedAi(s: DSession, c: Config) = s.accountOverride ?: if (c.onlyLocal) localAccount(c)?.id else null
 
     private fun platform() = "the user's computer (" + System.getProperty("os.name") + ")"
 
@@ -172,14 +211,12 @@ class DState(
     fun send(s: DSession, text: String, files: Attachments = Attachments.NONE) {
         if (s.running || (text.isBlank() && files.isEmpty)) return
         val c = config
-        // Only logged in to Claude Code / Gemini CLI? Then that login does the work, in Chats as well as in Code.
-        if (s.engine == "builtin" && s.accountOverride == null && c.accounts.all { it.kind == ProviderKind.LOCAL_PHONE }) (readyEngines ?: run { engines(); readyEngines })?.firstOrNull()?.let { setEngine(s, it) }
+        settleAi(s, c)
         if (s.teamSize > 1) return sendWithTeam(s, text, files)
         if (s.engine != "builtin") return sendWithEngine(s, text, files)
         require(c.accounts.isNotEmpty()) { "Log in first: open the Login tab." }
-        val explicit = s.accountOverride?.let { id -> c.accounts.any { it.id == id } } == true
-        if (s.accountOverride != null && !explicit) { s.accountOverride = null; s.modelOverride = null }
-        val order = Router.chain(c.accounts, c.activeId, null, s.accountOverride, s.modelOverride, text, s.mode, RoutingConfig(auto = false, fallback = true), { isUnavailable(it) }, freeModel)
+        val fixed = fixedAi(s, c); val explicit = fixed != null
+        val order = Router.chain(c.accounts, c.activeId, null, fixed, s.modelOverride, text, s.mode, RoutingConfig(auto = false, fallback = true), { isUnavailable(it) }, freeModel)
         s.lines += Line("user", files.shown(text)); s.running = true; s.action = "Thinking…"; s.changed.clear()
         s.log("Will try: " + order.joinToString(" → ") { "${it.label} (${it.model})" } + if (explicit) "  [your choice, no switching]" else "")
         s.job = scope.launch {
@@ -323,8 +360,8 @@ class DState(
         }
         val c = config
         require(c.accounts.isNotEmpty()) { "Log in first: open the Login tab." }
-        val order = Router.chain(c.accounts, c.activeId, null, s.accountOverride, s.modelOverride, "", s.mode, RoutingConfig(auto = false, fallback = true), { isUnavailable(it) }, freeModel)
-        return AccountTeamAi(FallbackProvider(order, onSwitch = { s.log(it) }, onFail = { a, e -> markUnavailable(a, e) }, make = ::real), platform())
+        val order = Router.chain(c.accounts, c.activeId, null, fixedAi(s, c), s.modelOverride, "", s.mode, RoutingConfig(auto = false, fallback = true), { isUnavailable(it) }, freeModel)
+        return AccountTeamAi(FallbackProvider(order, onSwitch = { s.log(it) }, onFail = { a, e -> markUnavailable(a, e) }, make = ::real), platform(), s::log)
     }
 
     private fun sendWithTeam(s: DSession, text: String, files: Attachments) {

@@ -135,6 +135,20 @@ class NewFeatureTests {
         assertEquals("abc-123", Secrets(dir).open(sealed))
         println("keys are kept in: " + Secrets(dir).storeName)
         if (Os.windows) assertEquals("dpapi", Secrets(dir).store)
+        if (System.getenv("MAC_EXPECT_KEYCHAIN") == "1") assertEquals("keychain", Secrets(dir).store)   // set on a Mac with an open keychain
+    }
+
+    @Test fun filesAreRecognisedWhenTheProjectIsReachedThroughAShortcut() {
+        val real = tmp.newFolder(); java.io.File(real, "p").mkdirs(); val link = java.io.File(tmp.root, "link-${System.nanoTime()}")
+        org.junit.Assume.assumeTrue(runCatching { java.nio.file.Files.createSymbolicLink(link.toPath(), real.toPath()) }.isSuccess)   // Windows needs extra rights for this
+        val root = java.io.File(link, "p")
+        assertEquals("src/a.kt", Engines.inProject(java.io.File(real.canonicalFile, "p/src/a.kt").path, root))
+        assertEquals("src/a.kt", Engines.inProject(java.io.File(root, "src/a.kt").path, root)); assertEquals("a.kt", Engines.inProject("a.kt", root))
+        assertNull(Engines.inProject("../x.kt", root)); assertNull(Engines.inProject(java.io.File(real, "other.kt").path, root)); assertNull(Engines.inProject("sub/../../x.kt", root))
+    }
+
+    @Test fun theWindowHasItsOwnIcon() {
+        assertTrue(DServer::class.java.getResourceAsStream("/web/index.html")!!.readBytes().toString(Charsets.UTF_8).contains("/icon.png")); assertNotNull(DServer::class.java.getResourceAsStream("/icon.png"))
     }
 
     @Test fun theTerminalRemembersWhereItIsBetweenCommands() {
@@ -190,5 +204,16 @@ class NewFeatureTests {
         }
         kotlinx.coroutines.runBlocking { Team(ai, tmp.newFolder(), 3, false, false, { board = it }, {}, { synchronized(lines) { lines += it } }).run("job") }
         assertEquals(2, together); assertEquals(listOf("done", "done", "failed"), board.map { it.status }); assertTrue(lines.last().text.contains("joined"))
+    }
+
+    @Test fun theWorkOfATeamIsKeptWhenTheLastCheckFails() {
+        fun team(parts: String, write: Boolean): List<Line> {
+            val lines = java.util.Collections.synchronizedList(mutableListOf<Line>()); val dir = tmp.newFolder()
+            val ai = object : TeamAi { override suspend fun ask(prompt: String, dir: java.io.File, write: Boolean): String = when { "Divide the job" in prompt -> parts; "You are " in prompt -> "my part"; else -> throw IllegalStateException("ran in circles") } }
+            kotlinx.coroutines.runBlocking { Team(ai, dir, 2, write, write, {}, {}, { lines += it }).run("job") }; return lines
+        }
+        val two = """[{"name":"One","task":"a"},{"name":"Two","task":"b"}]"""
+        team(two, true).let { l -> assertEquals(2, l.count { it.kind == "ai" }); assertTrue(l.last().text, l.last().kind == "error" && l.last().text.contains("work of the helpers is kept")) }
+        team("""[{"name":"One","task":"a"}]""", false).let { l -> assertEquals("ai", l.last().kind); assertEquals(1, l.count { it.kind == "ai" }) }      // one part needs no joining
     }
 }

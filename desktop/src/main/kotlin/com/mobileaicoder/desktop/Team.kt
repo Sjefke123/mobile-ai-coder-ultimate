@@ -36,16 +36,18 @@ class EngineTeamAi(private val engine: Engine, private val exe: File, private va
     }
 }
 
-class AccountTeamAi(private val provider: AiProvider, private val platform: String) : TeamAi {
+class AccountTeamAi(private val provider: AiProvider, private val platform: String, private val log: (String) -> Unit = {}) : TeamAi {
     override suspend fun ask(prompt: String, dir: File, write: Boolean): String {
         val said = StringBuilder(); var failed: String? = null
-        AgentEngine(provider, Workspace(dir), platform = platform).run(mutableListOf<Msg>(), prompt, if (write) Mode.AGENT else Mode.CHAT,
+        withTimeoutOrNull(MAX_MINUTES * 60_000L) { AgentEngine(provider, Workspace(dir), platform = platform, maxSteps = 20, allowDelegate = false).run(mutableListOf<Msg>(), prompt, if (write) Mode.AGENT else Mode.CHAT,
             approve = { d -> write && (d.startsWith("Create ") || d.startsWith("Overwrite ") || d.startsWith("Edit ")) }) { e ->   // a team never runs commands on its own
-            when (e) { is AgentEvent.Say -> said.appendLine(e.text); is AgentEvent.Failed -> failed = e.message; else -> {} }
-        }
+            when (e) { is AgentEvent.Say -> said.appendLine(e.text); is AgentEvent.Failed -> { failed = e.message; log("Failed: ${e.message.take(120)}") }
+                is AgentEvent.ToolStart -> log("${e.name} ${e.summary.take(120)}"); is AgentEvent.ToolEnd -> if (e.isError) log("Tool failed: ${e.output.take(120)}"); else -> {} }
+        } } ?: run { failed = "it took longer than $MAX_MINUTES minutes" }
         failed?.let { if (said.isBlank()) throw IllegalStateException(it) }
         return said.toString().trim()
     }
+    private companion object { const val MAX_MINUTES = 15 }
 }
 
 /** A lead divides the job, up to four members work at the same time on their own part, and the lead checks and joins the result. */
@@ -80,11 +82,14 @@ class Team(
             }.awaitAll().filterNotNull()
         }
         check(results.isNotEmpty()) { "No team member could do their part." }
+        if (!write && members.size == 1) return          // one part: its answer is already the whole answer
         status("The lead is checking and joining the work…")
         val report = results.joinToString("\n\n") { (m, out) -> "## ${m.name} (${m.task})\n${out.take(12_000)}" }
-        val last = ai.ask("You lead a team. The job was:\n$job\n\nYour helpers reported:\n$report\n\n" +
+        val last = try { ai.ask("You lead a team. The job was:\n$job\n\nYour helpers reported:\n$report\n\n" +
             (if (write) "Look at the files in the current folder. Fix whatever does not fit together or is broken, so the job really works. Then say shortly what was made and what still needs attention."
              else "Join this into one clear, correct final answer for the user. Fix mistakes; do not mention the team."), dir, write)
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) { show(Line("error", "The last check could not be finished: ${e.message?.take(200)} The work of the helpers is kept.")); return }
         show(Line("ai", "**Result**\n\n$last"))
     }
 

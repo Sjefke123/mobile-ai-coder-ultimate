@@ -41,13 +41,14 @@ function renderSide() {
   if (S.update) kids.push(h('div', { class: 'card', style: 'margin:0 4px 8px' }, h('strong', {}, 'New version ' + S.update.version), h('span', { class: 'muted' }, S.update.notes), h('button', { class: 'primary', onclick: updateNow }, 'Update now')));
   if (tab === 'chats') {
     kids.push(h('button', { class: 'ghost', onclick: newChat }, '+ New chat'));
-    S.chats.forEach(c => kids.push(h('div', { class: 'item' + (cur.chats === c.name ? ' on' : ''), onclick: () => openSession('chat', c.name) }, h('span', {}, (c.running ? '● ' : '') + c.title), h('span', { class: 'x', onclick: (e) => { e.stopPropagation(); del('chat', c.name); } }, '✕'))));
+    kids.push(h('div', { class: 'list' }, S.chats.map(c => h('div', { class: 'item' + (cur.chats === c.name ? ' on' : ''), onclick: () => openSession('chat', c.name) }, h('span', {}, (c.running ? '● ' : '') + c.title), h('span', { class: 'x', onclick: (e) => { e.stopPropagation(); del('chat', c.name); } }, '✕')))));
   } else if (tab === 'code') {
     kids.push(h('button', { class: 'ghost', onclick: newProject }, '+ New project'));
-    S.projects.forEach(p => kids.push(h('div', { class: 'item' + (cur.code === p ? ' on' : ''), onclick: () => openSession('code', p) }, h('span', {}, p), h('span', { class: 'x', onclick: (e) => { e.stopPropagation(); del('code', p); } }, '✕'))));
+    kids.push(h('div', { class: 'list' }, S.projects.map(p => h('div', { class: 'item' + (cur.code === p ? ' on' : ''), onclick: () => openSession('code', p) }, h('span', {}, p), h('span', { class: 'x', onclick: (e) => { e.stopPropagation(); del('code', p); } }, '✕')))));
   }
   kids.push(h('button', { class: 'ghost update', onclick: updateButton }, '⟳ Update the app · ' + S.version));
-  side.replaceChildren(...kids);
+  const at = $('#side .list') ? $('#side .list').scrollTop : 0, top = side.scrollTop;      // the list is drawn again every few seconds: stay where the user scrolled to
+  side.replaceChildren(...kids); side.scrollTop = top; if ($('#side .list')) $('#side .list').scrollTop = at;
 }
 async function newChat() { const s = await api('/api/session/create', { kind: 'chat' }); cur.chats = s.name; await refresh(); openSession('chat', s.name); }
 async function newProject() { const name = prompt('Name of the new project', 'my-project'); if (!name) return; const s = await api('/api/session/create', { kind: 'code', name }); cur.code = s.name; tab = 'code'; await refresh(); openSession('code', s.name); }
@@ -67,14 +68,14 @@ function renderMain() {
   if (!S.accounts.length && !S.readyEngines.length && tab === 'chats') { main.replaceChildren(h('div', { class: 'page' }, h('h1', {}, 'Welcome'), h('p', { class: 'muted' }, 'Pick one: a free AI on this computer, or log in to Claude, Gemini and others.'), h('div', { class: 'row' }, h('button', { class: 'primary', onclick: async () => { tab = 'login'; renderSide(); renderMain(); await pollLocal(); const m = LM && LM.models.find(x => x.best && x.category === 'Chat'); if (m) installLocal(m); } }, 'Download a free AI (no login)'), h('button', { class: 'primary', onclick: () => { tab = 'login'; renderSide(); renderMain(); } }, 'Go to Login')))); return; }
   if (!name) { main.replaceChildren(h('div', { class: 'empty' }, h('h2', {}, tab === 'code' ? 'What do you want to make?' : 'What do you want to talk about?'), h('button', { class: 'primary', onclick: tab === 'code' ? newProject : newChat }, tab === 'code' ? '+ New project' : '+ New chat'))); return; }
   const aiSel = h('select', { id: 'ai', onchange: chooseAi });
-  aiSel.append(h('option', { value: '|' }, 'AI: Automatic (recommended)'));
+  aiSel.append(h('option', { value: '|' }, autoText()));
   S.accounts.forEach(a => { if (a.kind === 'OPENROUTER') OR_MODELS.forEach(([l, m]) => aiSel.append(h('option', { value: a.id + '|' + m }, l + ' (OpenRouter)'))); else aiSel.append(h('option', { value: a.id + '|' }, a.kind === 'LOCAL_PHONE' ? a.label : a.label + ' · ' + a.model)); });
   if (tab === 'chats') S.readyEngines.forEach(e => aiSel.append(h('option', { value: 'engine:' + e.id + '|' }, e.label + ' (your own login)')));
   const head = h('div', { class: 'head' }, h('h2', { id: 'title' }, name), aiSel);
-  if (tab === 'code') { const eng = h('select', { id: 'engine', title: 'Which AI tool does the work', onchange: async (e) => { try { await api('/api/session/engine', { kind: 'code', name, engine: e.target.value }); if (sess) sess.engine = e.target.value; fillEngine(e.target); } catch (er) { toast(er.message); } } }); fillEngine(eng); head.append(eng); if (!E.length) loadEngines(); }
+  if (tab === 'code') { const eng = h('select', { id: 'engine', title: 'Which AI tool does the work', onchange: async (e) => { try { await api('/api/session/engine', { kind: 'code', name, engine: e.target.value }); if (sess) { sess.automatic = e.target.value === 'auto'; sess.engine = sess.automatic ? 'builtin' : e.target.value; } fillEngine(e.target); } catch (er) { toast(er.message); } } }); fillEngine(eng); head.append(eng); if (!E.length) loadEngines(); }
   if (tab === 'code') head.append(h('label', { class: 'row muted' }, h('input', { type: 'checkbox', id: 'plan', onchange: (e) => api('/api/session/mode', { kind: 'code', name, plan: e.target.checked }) }), 'Plan only'), h('button', { class: 'ghost', onclick: () => api('/api/folder', { kind: 'code', name }).then(r => toast('Folder: ' + r.path)) }, 'Open folder'));
   if (tab === 'code') head.append(h('button', { class: 'ghost', onclick: () => { P.project = name; go('projects'); } }, 'Files and tools'));
-  head.append(h('select', { id: 'team', title: 'Let several AIs work together', onchange: async (e) => { const size = Number(e.target.value); if (size && !confirm('Team of ' + size + '?\n\nA lead divides the work, the helpers work at the same time and the lead checks the result. This uses several times more of your credit or plan.')) { e.target.value = '0'; return; } await tryApi('/api/x/team', { kind: kind(), name, size }); } }, [[0, 'Team: off'], [2, 'Team of 2'], [3, 'Team of 3'], [4, 'Team of 4']].map(([v, l]) => h('option', { value: v }, l))));
+  head.append(h('select', { id: 'team', title: 'Let several AIs work together', onchange: async (e) => { const size = Number(e.target.value); if (size && !confirm('Team of ' + size + '?\n\nA lead divides the work, the helpers work at the same time and the lead checks the result. This uses several times more of your credit or plan. With a small AI on this computer it takes minutes.')) { e.target.value = '0'; return; } await tryApi('/api/x/team', { kind: kind(), name, size }); } }, [[0, 'Team: off'], [2, 'Team of 2'], [3, 'Team of 3'], [4, 'Team of 4']].map(([v, l]) => h('option', { value: v }, l))));
   head.append(h('button', { class: 'ghost', onclick: () => tryApi('/api/x/export', { kind: kind(), name }).then(r => r && toast('Saved: ' + r.path)) }, 'Export'));
   const msgs = h('div', { id: 'msgs' });
   const pick = h('input', { type: 'file', multiple: true, style: 'display:none', accept: '.pdf,image/*,text/*,.md,.json,.js,.ts,.py,.kt,.java,.c,.cpp,.h,.cs,.go,.rs,.php,.rb,.sh,.html,.css,.xml,.yml,.yaml,.toml,.csv,.log,.sql,.swift', onchange: (e) => { addFiles(e.target.files); e.target.value = ''; } });
@@ -82,16 +83,18 @@ function renderMain() {
   main.replaceChildren(head, h('div', { id: 'board' }), msgs, h('div', { id: 'status', class: 'status' }), h('div', { id: 'attached', class: 'row' }), comp);
   sessJson = ''; paintAttached(); paint(); $('#input').focus();
 }
+const autoText = () => { const now = sess && !sess.accountOverride && (sess.automatic || sess.engine === 'builtin') && sess.using || S.automatic; return 'AI: Automatic' + (now ? ' · ' + now : ' (recommended)'); };
+const engineOf = () => !sess || sess.automatic ? 'auto' : sess.engine;
 function fillEngine(sel) {
-  const keep = sess ? sess.engine : 'builtin'; sel.replaceChildren(h('option', { value: 'builtin' }, 'Engine: built-in AI'));
+  const keep = engineOf(); sel.replaceChildren(h('option', { value: 'auto' }, 'Engine: automatic' + (sess && sess.automatic && sess.engine !== 'builtin' ? ' · ' + sess.using : '')), h('option', { value: 'builtin' }, 'Engine: built-in AI'));
   E.forEach(e => sel.append(h('option', { value: e.id, disabled: !e.installed }, 'Engine: ' + e.label + (e.installed ? '' : ' (not installed)'))));
-  sel.value = keep; const ai = $('#ai'); if (ai) ai.style.display = keep === 'builtin' ? '' : 'none';
+  sel.value = keep; sel.dataset.now = sess ? sess.engine + sess.automatic : ''; const ai = $('#ai'); if (ai) ai.style.display = !sess || sess.engine === 'builtin' ? '' : 'none';
 }
 async function chooseAi() {
-  const [acc, model] = $('#ai').value.split('|'), name = cur[tab === 'code' ? 'code' : 'chats'], eng = acc.startsWith('engine:') ? acc.slice(7) : 'builtin';
+  const [acc, model] = $('#ai').value.split('|'), name = cur[tab === 'code' ? 'code' : 'chats'], eng = acc.startsWith('engine:') ? acc.slice(7) : acc ? 'builtin' : 'auto';
   try {
-    if (kind() === 'chat') { await api('/api/session/engine', { kind: 'chat', name, engine: eng }); if (sess) sess.engine = eng; }
-    if (eng === 'builtin') await api('/api/session/choose', { kind: kind(), name, account: acc, model });
+    if (kind() === 'chat') { await api('/api/session/engine', { kind: 'chat', name, engine: eng }); if (sess) { sess.engine = eng === 'auto' ? 'builtin' : eng; sess.automatic = eng === 'auto'; } }
+    if (!acc.startsWith('engine:')) await api('/api/session/choose', { kind: kind(), name, account: acc, model });
   } catch (e) { toast(e.message); }
 }
 async function send() {
@@ -122,9 +125,10 @@ function paint() {
   if (nearBottom) msgs.scrollTop = msgs.scrollHeight;
   const st = $('#status'); if (st) st.replaceChildren(...(sess.running ? [h('div', { class: 'spin' }), sess.action || 'Working…'] : []));
   const b = $('#sendbtn'); if (b) { b.textContent = sess.running ? 'Stop' : 'Send'; b.onclick = sess.running ? stop : send; }
-  const eg = $('#engine'); if (eg && document.activeElement !== eg) { if (!E.length || eg.options.length !== E.length + 1) fillEngine(eg); eg.value = sess.engine; }
+  const eg = $('#engine'); if (eg && document.activeElement !== eg) { if (!E.length || eg.options.length !== E.length + 2 || eg.dataset.now !== sess.engine + sess.automatic) fillEngine(eg); eg.value = engineOf(); }
   const ai = $('#ai'); const byEngine = sess.engine && sess.engine !== 'builtin'; if (ai) ai.style.display = byEngine && sess.kind === 'code' ? 'none' : '';
-  if (ai && document.activeElement !== ai) ai.value = byEngine ? 'engine:' + sess.engine + '|' : (sess.accountOverride || '') + '|' + (sess.modelOverride || '');
+  if (ai && ai.options[0].textContent !== autoText()) ai.options[0].textContent = autoText();
+  if (ai && document.activeElement !== ai) ai.value = sess.automatic ? '|' : byEngine ? 'engine:' + sess.engine + '|' : (sess.accountOverride || '') + '|' + (sess.modelOverride || '');
   const t = $('#title'); if (t) t.textContent = sess.kind === 'code' ? sess.name : sess.title;
   if (sess.approval) showApproval(sess.approval); else if ($('#modal').dataset.approval) { $('#modal').dataset.approval = ''; closeModal(); }
 }
@@ -274,9 +278,10 @@ setInterval(pollMedia, 2000);
 function renderSettings() {
   $('#main').replaceChildren(h('div', { class: 'page' }, h('h1', {}, 'Settings'),
     h('div', { class: 'card' }, h('div', { class: 'sw' }, h('span', {}, 'Let the AI edit files without asking (you can always look at the files afterwards)'), h('input', { type: 'checkbox', checked: S.autoEdit, onchange: (e) => api('/api/settings', { autoEdit: e.target.checked }).then(refresh) }))),
+    h('div', { class: 'card' }, h('div', { class: 'sw' }, h('span', {}, 'Automatic uses only the AI on this computer, never an online AI'), h('input', { type: 'checkbox', id: 'onlylocal', checked: S.onlyLocal, onchange: (e) => api('/api/settings', { onlyLocal: e.target.checked }).then(refresh) })), h('span', { class: 'muted' }, S.accounts.some(a => a.kind === 'LOCAL_PHONE') ? 'Now: Automatic uses ' + (S.automatic || 'nothing yet') + '. In a chat you can always pick another AI at the top.' : 'This works after you download an AI in the Model Library.')),
     h('div', { class: 'card' }, h('strong', {}, 'Your files'), h('span', { class: 'muted' }, 'Everything the AI makes is in this folder: ' + S.home), h('span', { class: 'muted' }, 'Chats: ' + S.home + '/chats · Projects: ' + S.home + '/projects')),
     h('div', { class: 'card' }, h('strong', {}, 'AI on your own computer'), h('span', { class: 'muted' }, 'Download one with one click in the Login tab. Do you already use Ollama or LM Studio? You can add those there too.')),
-    h('div', { class: 'card' }, h('strong', {}, 'Mobile AI Coder for desktop ' + S.version + ' · ' + S.os), h('span', { class: 'muted' }, 'Same AI core as the Android app. Your keys are stored in ~/.mobileaicoder/config.json, readable only by your user account.'), h('div', { class: 'row' }, S.update ? h('button', { class: 'primary', onclick: updateNow }, 'Update to ' + S.update.version) : h('button', { class: 'ghost', onclick: checkUpdate }, 'Check for updates'), h('button', { class: 'ghost', onclick: () => { if (confirm('Quit Mobile AI Coder?')) api('/api/quit', {}).then(() => document.body.textContent = 'Closed. You can close this window.'); } }, 'Quit the app')))));
+    h('div', { class: 'card' }, h('strong', {}, 'Mobile AI Coder for desktop ' + S.version + ' · ' + S.os), h('span', { class: 'muted' }, 'Same AI core as the Android app. Your keys are kept encrypted on this computer.'), h('div', { class: 'row' }, S.update ? h('button', { class: 'primary', onclick: updateNow }, 'Update to ' + S.update.version) : h('button', { class: 'ghost', onclick: checkUpdate }, 'Check for updates'), h('button', { class: 'ghost', onclick: () => { if (confirm('Quit Mobile AI Coder?')) api('/api/quit', {}).then(() => document.body.textContent = 'Closed. You can close this window.'); } }, 'Quit the app')))));
 }
 
 (async () => { try { await refresh(); renderMain(); requestAnimationFrame(() => api('/api/x/ui-ready', {}).catch(() => {})); } catch (e) { document.body.textContent = 'Could not reach the app: ' + e.message; } })();

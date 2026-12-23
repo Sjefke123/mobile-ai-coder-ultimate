@@ -69,6 +69,14 @@ object Engines {
 
     private fun JsonObject.str(k: String) = this[k]?.jsonPrimitive?.contentOrNull
 
+    /** A file named by an AI, as a path inside the project, or null when it lies outside. Tools report real paths, so shortcuts to folders are followed. */
+    fun inProject(path: String, root: File): String? {
+        val f = File(path); val full = if (f.isAbsolute || f.path.startsWith(File.separator)) f else File(root, path)
+        return listOf(full to root, full.canonicalFile to root.canonicalFile).firstNotNullOfOrNull { (x, r) ->
+            runCatching { x.normalize().relativeTo(r.normalize()).path.replace(File.separatorChar, '/') }.getOrNull()?.takeIf { it.isNotEmpty() && it != ".." && !it.startsWith("../") }
+        }
+    }
+
     class GeminiEvent(val text: String? = null, val tool: String? = null, val changed: String? = null, val error: String? = null)
 
     /** One line of Gemini CLI's stream-json output; null when the line is not one of its events. */
@@ -81,7 +89,7 @@ object Engines {
                 val input = o["parameters"] as? JsonObject
                 val target = input?.str("file_path") ?: input?.str("path") ?: input?.str("command") ?: input?.str("pattern") ?: ""
                 val name = o.str("tool_name").orEmpty()
-                val file = if (name in setOf("write_file", "replace")) input?.str("file_path")?.let { fp -> runCatching { File(fp).let { if (it.isAbsolute) it.relativeTo(root) else it }.path.replace(File.separatorChar, '/') }.getOrNull()?.takeIf { !it.startsWith("..") } } else null
+                val file = if (name in setOf("write_file", "replace")) input?.str("file_path")?.let { inProject(it, root) } else null
                 GeminiEvent(tool = "▸ $name ${target.take(120)}".trim(), changed = file)
             }
             "error" -> GeminiEvent(error = o.str("message"))
@@ -110,10 +118,7 @@ object Engines {
                             val input = p["input"]?.jsonObject
                             val target = input?.str("file_path") ?: input?.str("path") ?: input?.str("command") ?: input?.str("pattern") ?: ""
                             out += Line("tool", "▸ ${p.str("name")} ${target.take(120)}".trim())
-                            if (p.str("name") in setOf("Write", "Edit", "MultiEdit", "NotebookEdit")) input?.str("file_path")?.let { fp ->
-                                val f = File(fp); val rel = runCatching { (if (f.isAbsolute || f.path.startsWith(File.separator)) f.relativeTo(root) else f).path.replace(File.separatorChar, '/') }.getOrDefault(fp)
-                                if (!rel.startsWith("..")) changed += rel
-                            }
+                            if (p.str("name") in setOf("Write", "Edit", "MultiEdit", "NotebookEdit")) input?.str("file_path")?.let { inProject(it, root) }?.let { changed += it }
                         }
                     }
                 }

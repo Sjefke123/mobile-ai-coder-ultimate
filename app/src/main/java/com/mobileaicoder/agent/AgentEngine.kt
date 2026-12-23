@@ -51,6 +51,7 @@ class AgentEngine(
         val tools = ToolBox(ws, mode, all)
         history += Msg.User(userText, images); images = emptyList()
         var nudged = false; var wrote = false
+        val seen = HashSet<String>(); var useless = 0     // small models can run in circles: the same action with the same outcome, over and over
         try {
             repeat(maxSteps) { step ->
                 currentCoroutineContext().ensureActive()
@@ -67,13 +68,17 @@ class AgentEngine(
                     }
                     return
                 }
+                var somethingNew = false
                 for (call in reply.toolCalls) {
                     onEvent(AgentEvent.ToolStart(call.name, call.args.toString().take(200), call.args))
                     val out = tools.execute(call, approve)
                     onEvent(AgentEvent.ToolEnd(call.name, out.text.take(4000), out.isError))
                     if (!out.isError && (call.name == "write_file" || call.name == "edit_file")) wrote = true
+                    if (seen.add("${call.name} ${call.args} ${out.text}")) somethingNew = true
                     history += Msg.ToolResult(call.id, call.name, out.text, out.isError)
                 }
+                useless = if (somethingNew) 0 else useless + 1
+                if (useless >= MAX_USELESS) { onEvent(AgentEvent.Failed("Stopped: the AI kept repeating the same step. What it made so far is kept. Try again, or pick a stronger AI.")); return }
             }
             onEvent(AgentEvent.Failed("Stopped after $maxSteps steps. Send another message to continue."))
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -84,6 +89,7 @@ class AgentEngine(
     }
 
     companion object {
+        private const val MAX_USELESS = 3
         /** True when the text contains a fenced code block of 8 or more lines (a pasted file instead of a made file). */
         fun looksLikeCodeDump(text: String): Boolean {
             var inside = false; var n = 0; var maxLines = 0

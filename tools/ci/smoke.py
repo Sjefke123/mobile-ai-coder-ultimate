@@ -1,5 +1,5 @@
 """Runs on a real Windows, Mac or Linux machine after install: start time, a screenshot of the real window, and a real local AI."""
-import json, os, re, subprocess, sys, time, urllib.request
+import json, os, platform, re, subprocess, sys, time, urllib.request
 
 home = os.path.expanduser('~')
 if sys.platform == 'win32':
@@ -48,7 +48,7 @@ def screenshot(name):
         print('no screenshot:', e)
 
 
-system = {'win32': 'windows', 'darwin': 'mac'}.get(sys.platform, 'linux')
+system = {'win32': 'windows', 'darwin': 'mac-' + platform.machine()}.get(sys.platform, 'linux')
 for turn in ('first', 'second'):
     p, base, token, began = start([] if window else ['--no-browser'])
     marks = []

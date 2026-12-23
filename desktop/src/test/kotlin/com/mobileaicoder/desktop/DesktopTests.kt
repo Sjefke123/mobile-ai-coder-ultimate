@@ -150,6 +150,40 @@ echo '{"type":"result","is_error":false,"result":"done"}'
         assertTrue(java.io.File(s.dir, "args.log").readLines().last().contains("--continue"))      // same conversation
         st.setEngine(s, "builtin"); assertEquals("builtin", st.session("code", "site").engine)
     }
+    // ---- who answers: a chat on the AI of this computer may never move to an online one by itself ----
+    private class Pc(val data: java.io.File, val home: java.io.File, val tools: java.io.File) {
+        fun start() = DState(data, home, engineDirs = listOf(tools))
+        fun claudeWasUsed(s: DSession) = java.io.File(s.dir, "args.log").exists()
+    }
+    private fun pcWithLocalAiAndClaude() = Pc(tmp.newFolder("cd-${System.nanoTime()}"), tmp.newFolder("ch-${System.nanoTime()}"), fakeTool("claude", okClaude))
+    private fun localAi(st: DState, name: String = "Small AI") = st.addWithoutCheck(Account("x", name, ProviderKind.LOCAL_PHONE, "http://127.0.0.1:1/v1", "no-such-model"))
+
+    @Test fun aChatOnTheLocalAiStaysThereAlsoAfterARestart() {
+        org.junit.Assume.assumeFalse(Os.windows); val pc = pcWithLocalAiAndClaude()
+        var st = pc.start(); val acc = localAi(st); val name = st.create("chat", null).also { st.choose(it, acc.id, "") }.name; st.close()
+        st = pc.start(); val s = st.session("chat", name); assertEquals(acc.id, s.accountOverride); assertEquals("Small AI", st.usingLabel(s))
+        st.send(s, "private text"); waitDone(s)
+        assertEquals("builtin", s.engine); assertFalse(pc.claudeWasUsed(s))
+        // the model is deleted: nothing is sent, the user is told, and only then Automatic takes over
+        st.removeAccount(acc.id); val e = runCatching { st.send(s, "more private text") }.exceptionOrNull()
+        assertTrue("$e", e is IllegalArgumentException && e.message!!.contains("Nothing was sent")); assertFalse(pc.claudeWasUsed(s)); assertFalse(s.running)
+        st.send(s, "now it is fine"); waitDone(s); assertTrue(pc.claudeWasUsed(s)); st.close()
+    }
+    @Test fun automaticPrefersTheLoginAndSaysSoUnlessOnlyLocalIsOn() {
+        org.junit.Assume.assumeFalse(Os.windows); val pc = pcWithLocalAiAndClaude(); val st = pc.start(); localAi(st); st.engines()
+        assertEquals("Claude Code", st.automaticLabel())
+        val s = st.create("code", "one"); st.send(s, "go"); waitDone(s); assertTrue(pc.claudeWasUsed(s)); assertTrue(s.automatic); assertEquals("Claude Code", st.usingLabel(s))
+        st.setOnlyLocal(true); assertEquals("Small AI", st.automaticLabel()); val runs = java.io.File(s.dir, "args.log").readLines().size
+        st.send(s, "again"); waitDone(s); assertEquals(runs, java.io.File(s.dir, "args.log").readLines().size); assertEquals("builtin", s.engine)      // also a chat that Automatic had given to Claude
+        val picked = st.create("code", "two"); st.setEngine(picked, "claude"); st.send(picked, "go"); waitDone(picked); assertTrue(pc.claudeWasUsed(picked))   // picking it yourself still works
+        st.close()
+    }
+    @Test fun thePickedBuiltInEngineIsKept() {
+        org.junit.Assume.assumeFalse(Os.windows); val pc = pcWithLocalAiAndClaude(); val st = pc.start(); localAi(st)
+        val s = st.create("code", "b"); st.setEngine(s, "builtin"); st.send(s, "go"); waitDone(s); assertFalse(pc.claudeWasUsed(s)); assertEquals("builtin", s.engine); assertEquals("Small AI", st.usingLabel(s))
+        st.setEngine(s, "auto"); st.send(s, "go"); waitDone(s); assertTrue(pc.claudeWasUsed(s)); st.close()
+    }
+
     @Test fun whatTheUserTypesCanNeverBecomeACommand() {
         org.junit.Assume.assumeFalse(Os.windows)
         val st = engineState(fakeTool("claude", okClaude)); val s = st.create("code", "inj"); st.setEngine(s, "claude")

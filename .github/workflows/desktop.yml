@@ -10,12 +10,22 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 17 }
+      - name: Open a real Mac keychain in the home folder of the tests
+        if: runner.os == 'macOS'
+        run: |
+          export HOME="$PWD/desktop/build/fakehome"; mkdir -p "$HOME/Library/Keychains" "$HOME/Library/Preferences"
+          security create-keychain -p ci "$HOME/Library/Keychains/login.keychain-db"
+          security list-keychains -d user -s "$HOME/Library/Keychains/login.keychain-db"
+          security default-keychain -d user -s "$HOME/Library/Keychains/login.keychain-db"
+          security unlock-keychain -p ci "$HOME/Library/Keychains/login.keychain-db"
+          security set-keychain-settings "$HOME/Library/Keychains/login.keychain-db"
+          echo MAC_EXPECT_KEYCHAIN=1 >> "$GITHUB_ENV"
       - run: ./gradlew --no-daemon :desktop:test --info
         shell: bash
   # Real machines: install, start with the real window, screenshot, and a real local AI model. Not needed for a release,
@@ -24,7 +34,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -41,7 +51,7 @@ jobs:
         run: python tools/ci/smoke.py || python3 tools/ci/smoke.py
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: 'shots-${{ runner.os }}', path: shots, if-no-files-found: ignore }
+        with: { name: 'shots-${{ matrix.os }}', path: shots, if-no-files-found: ignore }
   screenshots:
     needs: real
     if: always()
